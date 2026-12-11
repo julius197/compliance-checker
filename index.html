@@ -12557,7 +12557,7 @@ async function ladeKontingent() {
       zeigePlaene('start');   // Konto noch nicht aktiv -> Paket wählen (Paywall)
     }
   } catch (e) {
-    console.warn('Kontingent konnte nicht geladen werden:', e && e.message);
+    console.warn('Kontingent konnte nicht geladen werden:', e && e.message); try { const fehlerText = (String((e && e.message) || '') + ' ' + String((e && e.code) || '') + ' ' + String((e && e.status) || '')).toLowerCase(); if (/jwt|expired|pgrst301|401|not authenticated|unauthor/.test(fehlerText)) zeigeToast('Bitte neu anmelden', 'Deine Sitzung ist möglicherweise abgelaufen. Bitte melde dich ab und erneut an.', null, '\u26A0\uFE0F'); else zeigeToast('Kontingent nicht geladen', 'Dein Kontingent konnte gerade nicht geladen werden. Bitte lade die Seite neu.', null, '\u26A0\uFE0F'); } catch (e2) {}   /* fail-open bleibt (enterApp in der naechsten Zeile, genau 1x), dazu ein sichtbarer Hinweis - nur Anzeige, kein Abmelden, kein Token-Zugriff */   // 10.12. Fix K09-05
     enterApp(); // im Zweifel App freigeben, nicht aussperren
   }
 }
@@ -12644,7 +12644,7 @@ function kontingentVerfuegbar() {
   if (f.verbraucht >= f.monatslimit) { zeigePlaene(istTrialFirma(f) ? 'trial' : 'voll'); return false; }
   return true;
 }
-
+async function kontingentFrischLesen() { if (!sb) return 'unbekannt'; let uhr = null; try { const frist = new Promise(function(r){ uhr = setTimeout(function(){ r({ zeitueberschreitung: true }); }, 5000); }); const antwort = await Promise.race([sb.rpc('kontingent_status'), frist]); if (!antwort || antwort.zeitueberschreitung || antwort.error || !Array.isArray(antwort.data)) return 'unbekannt'; const row = antwort.data.length ? antwort.data[0] : null; if (!row) { CURRENT_FIRMA = null; return 'keine_firma'; } if (typeof row !== 'object') return 'unbekannt'; CURRENT_FIRMA = row; try { updateKontingentAnzeige(); } catch (e) {} if (!row.aktiv || row.monatslimit <= 0) return 'inaktiv'; if (row.verbraucht >= row.monatslimit) return 'voll'; return 'frei'; } catch (e) { return 'unbekannt'; } finally { if (uhr) clearTimeout(uhr); } }   /* nach einer Kontingent-Ablehnung (402): Stand frisch lesen, nur die lesende RPC wie ladeKontingent, hoechstens 5 s, wirft nie; voll | inaktiv | keine_firma | frei | unbekannt; setzt CURRENT_FIRMA und die Pille, nie enterApp/ladeKontingent */   // 10.12. Fix K10-01
 // ===== PAKET-SEITE (Paywall) =====
 const PLAENE = [
   { id:'bronze', name:'Bronze', limit:100, preis:'299,99', empfohlen:false,
@@ -14119,7 +14119,7 @@ function friendlyError(msg) {
     return 'Der Analyse-Dienst ist gerade stark ausgelastet. Bitte in ein bis zwei Minuten erneut versuchen \u2013 deine Analysen bleiben erhalten.';
   if (m.includes('zeit:'))                                   // v12.42: Worker hat die Recherche nach 12 Min. sauber beendet
     return 'Die Recherche zu dieser Firma hat ungew\u00f6hnlich lange gedauert und wurde abgebrochen. Bitte erneut versuchen \u2013 mit Sitz (Ort) oder USt-ID geht es meist schneller.';
-  if (m.includes('zugang:') || m.includes('unauthorized'))
+  if (m.includes('login_required')) return 'Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.'; if (m.includes('zugang:') || m.includes('unauthorized'))   // 10.12. Fix K09-05
     return 'Der Zugang zum Analyse-Dienst wurde abgelehnt. Bitte wende dich an den Support.';
   if (m.includes('dienst:'))
     return 'Der Analyse-Dienst antwortet gerade nicht. Bitte versuche es in Kürze erneut.';
@@ -15371,12 +15371,12 @@ async function runAnalysis(name, ust, land, sitz, auswahl) {
     // v12.70 (F2) ENDE
     clearInterval(stepTimer);
     fortschrittStop();
-    document.getElementById('loading').classList.remove('active');
+    document.getElementById('loading').classList.remove('active'); let kundenText = friendlyError(err && err.message); if (/kontingent|quota/i.test(String((err && err.message) || '')) && kundenText === friendlyError('kontingent')) { const stand = await kontingentFrischLesen(); if (stand === 'inaktiv') kundenText = friendlyError('konto_inaktiv'); else if (stand === 'keine_firma') kundenText = 'Dein Konto ist keinem Team mehr zugeordnet. Bitte tritt einem Unternehmen bei oder lege ein eigenes Konto an.'; else if (stand !== 'voll') kundenText = 'Die Prüfung wurde nicht gestartet, weil dein Kontingent gerade nicht bestätigt werden konnte. Bitte versuche es in einer Minute erneut oder lade die Seite neu.'; try { if (stand === 'voll') zeigePlaene(istTrialFirma(CURRENT_FIRMA) ? 'trial' : 'voll'); else if (stand === 'inaktiv') zeigePlaene('start'); else if (stand === 'keine_firma') showOnboarding(); } catch (e) {} }   /* Kontingent-Ablehnung des Servers: Stand frisch lesen, dann zutreffender Text und dieselbe Lenkung wie beim Laden; nur 'voll' liest 'aufgebraucht' */   // 10.12. Fix K10-01
     document.getElementById('searchBtn').disabled = false;
     document.getElementById('emptyState').style.display = 'block';
     document.getElementById('emptyState').innerHTML =
       `<div class="empty-icon" style="background:var(--bad-bg)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#EF4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>`
-      + `<p style="color:var(--bad-text);font-weight:600">${friendlyError(err && err.message)}</p>`
+      + `<p style="color:var(--bad-text);font-weight:600">${kundenText}</p>`   // 10.12. Fix K10-01
       + `<button class="btn-retry" onclick="startSearch()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>Erneut versuchen</button>`
       + ((err && err.message) ? `<p class="err-detail">Technisches Detail: ${escapeHtml(err.message)}</p>` : '');
   }
@@ -15939,7 +15939,7 @@ window.addEventListener('error', function(ev) {
 // Kleine Korrekturen ohne neue Funktionen: NEU_VERSION unveraendert lassen.
 // ============================================================
 const NEU_VERSION = 'v12.51';           // Stand der Neuigkeiten - nur erhoehen, wenn es wirklich Neues gibt
-const APP_VERSION = 'v12.76e'; /* v12.76e (K22e-01) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
+const APP_VERSION = 'v12.76j'; /* v12.76j (K11-02) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
 // v12.49 (Fix B, N18): Versionsanzeige im Kopf aus APP_VERSION fuellen (der Kopf steht vor diesem Skript im Dokument)
 try { document.querySelectorAll('.app-version').forEach(function(el){ el.textContent = APP_VERSION; }); } catch (e) {}
 const UPDATE_KURZ = 'Neu: Die Akten-Historie l\u00e4dt schneller, die API meldet St\u00f6rungen sauber und Fehler werden stabiler abgefangen.';
@@ -18582,11 +18582,11 @@ function frageDialog(opt) {
   });
 }
 
-function zeigeToast(titel, text, ziel) {
+function zeigeToast(titel, text, ziel, symbol) {   // 10.12. Fix K09-05
   const t = document.createElement('div');
   t.className = 'tr-toast' + (ziel ? ' tr-toast-klick' : '');
   t.innerHTML = '<button class="tr-toast-x" title="Schlie\u00dfen">\u2715</button>'
-    + '<div class="tr-toast-t">\uD83D\uDCE5 ' + escapeHtml(titel) + '</div>'
+    + '<div class="tr-toast-t">' + (symbol || '\uD83D\uDCE5') + ' ' + escapeHtml(titel) + '</div>'   // 10.12. Fix K09-05
     + '<div class="tr-toast-d">' + escapeHtml(text) + '</div>'
     + (ziel ? '<div class="tr-toast-cta">Akte \u00f6ffnen \u2192</div>' : '');
   function toastWeg() {
@@ -18961,7 +18961,7 @@ async function kycLoeschenEin(typ, n) {
     await kycLaden();
   } catch (e) { console.warn('KYC l\u00f6schen:', e && e.message); }
 }
-
+function scoreKurztext(t, ersatz) { var leer = ''; try { leer = ersatz == null ? '' : String(ersatz); } catch (e0) {} try { var s = String(t == null ? '' : t).trim(); if (!s) return leer; var MAX = 220, SCHNITT = 200, ABK = ' gem ggf bzw bzgl vgl inkl exkl insb insbes zzgl abzgl ca nr nrn dr prof co str abs abschn art mio mrd tsd evtl sog usw etc ff lt max min std hr fr frl st ltd inc corp mr mrs ms no nos approx vs jr sr fa fam ziff anm anl bem hinw az gz bsp bspw buchst lit kap rn rz tz hs halbs bd bgbl abl tel mob lfd ggü allg einschl entspr ehem dipl ing kfm gebr geb inh stv jun sen dt engl frz pl postf lkr kr bez br ust idnr ustidnr stnr kto jan feb mrz apr jun jul aug sep sept okt nov dez dept est ref reg cf resp incl excl ave blvd rd ste apt bldg univ intl natl mgmt hldgs pty pte pvt bhd cie kft sp zt ', ZU = '"\'”“»«›‹’‘)]}', AUF = '"\'„“‚‘«»([{'; var bu = function (c) { return !!c && c.toLowerCase() !== c.toUpperCase(); }, gr = function (c) { return !!c && c !== c.toLowerCase() && c === c.toUpperCase(); }, ws = function (c) { return !!c && /\s/.test(c); }; var ende = -1; for (var i = 0; i < s.length && ende < 0; i++) { var c = s.charAt(i); if (c !== '.' && c !== '!' && c !== '?') continue; if (c === '.') { var v = s.charAt(i - 1); if (v >= '0' && v <= '9') continue; var a = i; while (a > 0 && bu(s.charAt(a - 1))) a--; var wort = s.slice(a, i).toLowerCase(); if (wort.length === 1 || ABK.indexOf(' ' + wort + ' ') >= 0 || (wort.length > 3 && wort.slice(-3) === 'str')) continue; } var j = i + 1; while (j < s.length && ZU.indexOf(s.charAt(j)) >= 0) j++; if (j >= s.length) { ende = j; break; } if (!ws(s.charAt(j))) continue; var k = j; while (k < s.length && ws(s.charAt(k))) k++; while (k < s.length && AUF.indexOf(s.charAt(k)) >= 0) k++; if (gr(s.charAt(k))) ende = j; } var satz = ende < 0 ? s : s.slice(0, ende).trim(); if (satz.length <= MAX) return satz; var p = -1; for (var q = Math.min(SCHNITT, satz.length - 1); q > 0; q--) { if (ws(satz.charAt(q))) { p = q; break; } } if (p > 0) { var vorn = satz.slice(0, p).replace(/[\s,;:–—-]+$/, ''); return (vorn || satz.slice(0, p)) + ' …'; } var h = SCHNITT, cc = satz.charCodeAt(h - 1); if (cc >= 0xd800 && cc <= 0xdbff) h--; return satz.slice(0, h) + '…'; } catch (e) { return leer; } }   // 11.12. Fix K11-02
 function showReport(d, rawName, fromHistory, nichtSpeichern) {
   // v12.29 DATENSCHUTZ: Ordner-Druckansicht (alle Akten eines Ordners) beim Oeffnen einer
   // einzelnen Akte leeren und ausblenden - sonst wurde sie beim Akten-Druck mitgedruckt.
@@ -19105,7 +19105,7 @@ function showReport(d, rawName, fromHistory, nichtSpeichern) {
       <div class="score-right">
         <div class="score-title">Gesamt-Vertrauens-Score</div>
         <div class="bar-track"><div class="bar-fill ${barC(gsZahl /* v12.76 (K22-02) */)}" style="width:${gsBreite}%"></div></div>
-        <div class="score-desc">${escapeHtml((d.empfehlung && d.empfehlung.length > 20) ? d.empfehlung.split('.')[0] + '.' : (d.verdictText || 'Prüfung abgeschlossen') + '.')}</div>
+        <div class="score-desc">${escapeHtml((d.empfehlung && d.empfehlung.length > 20) ? scoreKurztext(d.empfehlung) : (d.verdictText || 'Prüfung abgeschlossen') + '.')}</div>${'' /* 11.12. Fix K11-02 */}
         ${d._score_begruendung ? `<div class="score-rechnung" title="So setzt sich der Wert zusammen"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>${escapeHtml(d._score_begruendung)}</div>` : ''}
       </div>
     </div>
