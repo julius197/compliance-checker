@@ -12692,7 +12692,7 @@ function zeigePlaene(grund) {
   const lg = document.getElementById('planLogo');
   const src = document.querySelector('.auth-card .auth-logo');
   if (lg && src && src.src) lg.src = src.src;
-  planMsg('', '');
+  planMsg('', ''); try { const k12Btn = document.querySelector('.plan-code-btn'); if (k12Btn) k12Btn.disabled = false; const k12Msg = document.getElementById('codeMsg'); if (k12Msg) { k12Msg.textContent = ''; k12Msg.className = 'auth-msg'; } } catch (e) {}   // 13.12. Fix K12-03
   const title = document.getElementById('planTitle');
   const sub   = document.getElementById('planSubtitle');
   const back  = document.getElementById('planBack');
@@ -14047,7 +14047,7 @@ async function workerCall(action, payload, versuch) {
   const v = versuch || 0;
   // Teure, lange Aktionen hoechstens EINMAL wiederholen (jede Wiederholung = komplett neue Pruefung)
   const teuer = (action === 'pruefen' || action === 'neu_bewerten' || action === 'firmen_vorsuche');
-  const MAX = teuer ? 1 : 3;
+  const MAX = (action === 'konto_loeschen' || action === 'kyc_link_upload') ? 0 : (teuer ? 1 : 3);   // 13.12. Fix K12-01
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   // Lange KI-Aktionen (Web-Suche, Dokumente) brauchen mehr Zeit. Tote Verbindungen faengt der
   // Stillstands-Waechter nach 45 s ab - die Gesamtgrenze ist nur das letzte Sicherheitsnetz.
@@ -14712,8 +14712,8 @@ async function kontoLoeschenFinal() {
     const { data: sess } = await sb.auth.getSession();
     const token = sess && sess.session && sess.session.access_token;
     if (!token) throw new Error('Nicht angemeldet');
-    const res = await workerCall('konto_loeschen', { token: token });
-    if (!res || res.error) throw new Error((res && res.error) || 'Unbekannter Fehler');
+    let res, nachgefragt = false; try { res = await workerCall('konto_loeschen', { token: token }); } catch (e1) { if (!/^(network|timeout):/.test(String((e1 && e1.message) || ''))) throw e1; nachgefragt = true; res = await workerCall('konto_loeschen', { token: token }); }   // 13.12. Fix K12-01
+    if (res && res.error === 'Token ungueltig' && !nachgefragt) { const g0 = document.getElementById('kontoGate'); if (g0) g0.style.display = 'none'; CHAT_DS_OK = null; CHAT_UID = null; if (btn) { btn.disabled = false; btn.textContent = 'Ja, endgültig löschen'; } await sb.auth.signOut(); setTimeout(function () { showAuthMsg('Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.', 'error'); }, 250); return; } if (!res || (res.error && !(nachgefragt && res.error === 'Token ungueltig'))) throw new Error((res && res.error) || 'Unbekannter Fehler');   // 13.12. Fix K12-01
     // Erfolg -> Overlay zu, abmelden (SIGNED_OUT -> Login-Seite), Hinweis zeigen
     const g = document.getElementById('kontoGate'); if (g) g.style.display = 'none';
     CHAT_DS_OK = null; CHAT_UID = null;   // beim naechsten Konto erneut pruefen
@@ -15939,7 +15939,7 @@ window.addEventListener('error', function(ev) {
 // Kleine Korrekturen ohne neue Funktionen: NEU_VERSION unveraendert lassen.
 // ============================================================
 const NEU_VERSION = 'v12.51';           // Stand der Neuigkeiten - nur erhoehen, wenn es wirklich Neues gibt
-const APP_VERSION = 'v12.76j'; /* v12.76j (K11-02) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
+const APP_VERSION = 'v12.76k'; /* v12.76k (K12-01/K12-03) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
 // v12.49 (Fix B, N18): Versionsanzeige im Kopf aus APP_VERSION fuellen (der Kopf steht vor diesem Skript im Dokument)
 try { document.querySelectorAll('.app-version').forEach(function(el){ el.textContent = APP_VERSION; }); } catch (e) {}
 const UPDATE_KURZ = 'Neu: Die Akten-Historie l\u00e4dt schneller, die API meldet St\u00f6rungen sauber und Fehler werden stabiler abgefangen.';
