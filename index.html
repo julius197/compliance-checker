@@ -3966,9 +3966,9 @@
     .nw-btn#evUploadKnopf { transition:opacity .25s ease, filter .25s ease; }
     /* Upload: nach dem ersten Aufbau nicht alles neu animieren - nur Neues */
     .up-steht .up-erklaerung, .up-steht .up-e-ico, .up-steht .up-schritt, .up-steht .up-e-fuss span,
-    .up-steht .up-senden, .up-steht .up-an1, .up-steht .up-an2, .up-steht .up-an3 { animation:none !important; }
-    .up-steht .ds-hinweis, .einw-box.up-alt { animation:none !important; }
-    .up-s-alt .up-s-nr, .up-datei.up-alt, .kyc-datei.kyc-alt { animation:none !important; }
+    .up-steht .up-senden, .up-steht .up-an1, .up-steht .up-an2, .up-steht .up-an3 { animation:none !important; opacity:1 !important; transform:none !important; }
+    .up-steht .ds-hinweis, .einw-box.up-alt { animation:none !important; opacity:1 !important; transform:none !important; }
+    .up-s-alt .up-s-nr, .up-datei.up-alt, .kyc-datei.kyc-alt { animation:none !important; opacity:1 !important; transform:none !important; }   /* Fix K15 (K19-03): Grundzustand ist opacity:0 - ohne Einblendung muss Gezeigtes sichtbar bleiben */
 
     /* ===== v12.23 ===== */
     /* A1: nichts abschneiden */
@@ -9404,7 +9404,7 @@ function mitAusBlende(cb) {
       cb();                                   // wechseln; 'view-out' bleibt drauf
       // Sicherheitsnetz: falls die Ansicht doch sichtbar bleibt, Klasse spaeter loesen
       setTimeout(function(){
-        if (cur && cur.style.display === 'none') cur.classList.remove('view-out');
+        if (cur) cur.classList.remove('view-out');   // Fix K15 (K19-07): immer loesen - vorher nur, wenn die Ansicht ohnehin verborgen war
       }, 900);
     }, 190);
   } else {
@@ -15939,7 +15939,7 @@ window.addEventListener('error', function(ev) {
 // Kleine Korrekturen ohne neue Funktionen: NEU_VERSION unveraendert lassen.
 // ============================================================
 const NEU_VERSION = 'v12.51';           // Stand der Neuigkeiten - nur erhoehen, wenn es wirklich Neues gibt
-const APP_VERSION = 'v12.76l'; /* v12.76l (Fix K14, 15.12.2026) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
+const APP_VERSION = 'v12.76m'; /* v12.76m (Fix K15, 19.12.2026) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
 // v12.49 (Fix B, N18): Versionsanzeige im Kopf aus APP_VERSION fuellen (der Kopf steht vor diesem Skript im Dokument)
 try { document.querySelectorAll('.app-version').forEach(function(el){ el.textContent = APP_VERSION; }); } catch (e) {}
 const UPDATE_KURZ = 'Neu: Die Akten-Historie l\u00e4dt schneller, die API meldet St\u00f6rungen sauber und Fehler werden stabiler abgefangen.';
@@ -20912,6 +20912,8 @@ async function _openFromHistory(i) {
     try { await ensureVolleAkte(r); }
     catch (e) {
       console.error('Akte laden:', e);
+      // Fix K15 (K19-07): kein Wechsel - die noch sichtbare Ansicht (Liste bzw. Bericht) sofort wieder zeigen und bedienbar machen
+      ['mainView', 'historyView', 'teamView', 'akteView'].forEach(function(id){ const v = document.getElementById(id); if (v && v.style.display !== 'none') v.classList.remove('view-out'); });
       try { zeigeToast('Akte konnte nicht geladen werden', 'Bitte erneut versuchen.'); } catch (e2) {}
       return;
     }
@@ -20970,24 +20972,199 @@ const SANK_ROLLEN = [
   { muster: /berechtigt|\bubo\b|beneficial|eigent(\u00fc|ue)mer/i,                                                      rolle: 'Wirtschaftlich Berechtigte' },
   { muster: /gesellschafter|shareholder|anteilseigner|aktion(\u00e4|ae)r|partner/i,                                 rolle: 'Gesellschafter' }
 ];
-function sankNameTeile(text) {
-  if (!text || typeof text !== 'string') return [];
-  return text.replace(/\([^)]*\)/g, ' ')                                  // Zusaetze wie (60 %), (seit 2011)
-    .split(/[,;\n\/]|\s+und\s+|\s+and\s+/)
-    .map(function(t){
-      return t.replace(/^\s*[A-Za-z\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df ]{2,30}:\s*/, '')          // "Geschaeftsfuehrer: ..."
-        .replace(/\b(?:Dipl\.-\w+\.?|Dr\.?\s*-\s*Ing\.?|Dr\.?\s*h\.\s?c\.?(?:\s*mult\.?)?|Dr\.?\s*med\.?|(?:Herrn|Herr|Frau|Hr|Fr|Mrs|Mr|Ms|Dr|Prof)\b\.?)\s+/gi, '')   // K29-14
-        .replace(/\s+/g, ' ').trim();
-    })
-    .filter(function(n){
-      return n.length >= 4 && n.length <= 80 && /[A-Za-z\u00c0-\u024f]/.test(n)
-        && !/\d/.test(n)                                                   // Saetze mit Datum/Zahlen sind keine Namen
-        && n.split(' ').length <= 7
-        && !/nicht|keine|kein |unbekannt|n\/a|verf(\u00fc|ue)gbar|angegeben|wechsel|siehe|not available|unknown|none/i.test(n);
+// Fix K15 (K17-02, K18-02; 19.12.2026) START - sankNameTeile steht WORTGLEICH in index.html und worker.js (BI152)
+// Zerlegt ein Personenfeld in Namen fuer den EU-Abgleich. Rueckgabe wie bisher: Liste von Namen. info (optional) nimmt auf, was daneben anfaellt:
+//   info.offen = koennte ein Name sein, ist aber nicht sicher abgleichbar (Ziffern, zu lang, nur andere Schrift) -> Karte nie gruen "alle".
+//                Reine Platzhalter ("N/A", "keine Angabe", leer) und Beschreibungen ohne Namen gehoeren NICHT dazu (Option B, Julius 19.12.2026)
+//   info.auch  = zweite Lesart mehrdeutiger Angaben: "Alpha, Beta" ist im Register Nachname, Vorname - es koennen aber auch zwei Firmen sein
+function sankNameTeile(text, info) {
+  const namen = [], offen = [], auch = [], klammern = [];
+  if (info) { info.offen = offen; info.auch = auch; }
+  if (!text || typeof text !== 'string') return namen;
+  // --- 1. Woerter ---
+  const FIRMA = /(?:^|[\s.&])(?:g?GmbH|mbH|UG|AG|KG(?:aA)?|OHG|GbR|PartG(?:mbB)?|eG|e\.\s?[VKG]\.|SE|Stiftung|Holding|Ltd|LTD|Limited|LLC|LLP|LP|Inc|INC|Corp(?:oration)?|CORP|Company|PLC|plc|P?JSC|SAS?|S\.A\.S?|SARL|SRL|S\.?\s?[rR]\.?\s?l|SpA|S\.p\.A|[BN]\.?V|A\/S|ApS|ASA?|AB|Oyj?|O[OA]O|[PZ]AO|\u041e[\u041e\u0410]\u041e|[\u041f\u0417]\u0410\u041e|\u0415?\u041e\u041e\u0414|E?OOD|d\.?\s?o\.?\s?o|s\.?\s?r\.?\s?o|a\.\s?s|[sS]p\.?\s?z\s?o\.?\s?o|Kft|UAB|SIA|Trust|Group|Bank)(?=$|[\s.,&])/u;
+  const ZUSATZ = /^(?:Co|Cie|S(?:\u00f6|oe)hne|Sohn|T(?:\u00f6|oe)chter|Partner|Br(?:\u00fc|ue)der|Sons?|Bro(?:ther)?s|Associates|Kollegen)(?!\p{L})/iu;   // "... & Co. KG", "... & Soehne": ein Firmenname
+  const ROLLE = /^(?:[\p{L}-]*(?:gesch(?:\u00e4|ae)fts[fl]|gesellschaft|vorst(?:and|\u00e4nd)|vorsitz|prokur(?:a|ist)|inhaber|eigent(?:\u00fc|ue)m|berechtigt|vertret|anteil|aktion(?:\u00e4|ae)r|treuh(?:\u00e4|ae)nd|liquidat|kommandit|komplement|aufsichtsr|verwaltungsr|stiftungsr|beirat|bevollm(?:\u00e4|ae)chtigt|(?:heits|anteils|allein|haupt|mit)eigner|unternehmer|betreiber|rechtsanw|steuerberat|verwalt(?:er|ung)|nachfolg|nachlass|direct|direktor|officer|manag(?:er|ing|ement)|pr(?:\u00e4|ae|\u00e9|e)sid|amministrat|administr|shareholder|founder|regist(?:er|r)|gericht|eintrag|eingetrag|kapital|einlage|republi|k(?:\u00f6|oe)nigreich|kingdom|emirat)[\p{L}-]*|chair(?:man|woman|person)?|(?:privat|einzel)person(?:en)?|owner|eigner(?:in)?|g(?:\u00e9|e)rante?|(?:ansprech)?partner|obmann|obfrau|secretary|trustee|member|proprietor|stand|data|quelle|states|staaten|islands?|inseln?|\p{L}+-meister\p{L}*|komm\.?-?r(?:at)?|GF|C[EFOT]O|UBO|MBA|Dr|Prof|Jr|Sr|Amt|HR[AB]|GmbH|mbH|GbR|OHG|KGaA|PartG|eG|AG|KG|UG|SE|Ltd|Inc|LLC|LLP|PLC|P?JSC)\.?$/iu;
+  // Platzhalter nur als GANZE Woerter: "Iannone", "Zenone", "Wechselberger", "Keinert", "Nichterlein" sind Namen (K17-02)
+  const LEER = /(?:^|[^\p{L}\p{N}])(?:nichts?|kein(?:e[rnms]?|erlei)?|unbekannt(?:e[rnms]?)?|(?:un)?verf(?:\u00fc|ue)gbar(?:e[rnms]?)?|angegeben(?:e[rnms]?)?|(?:gesch(?:\u00e4|ae)ftsf(?:\u00fc|ue)hr(?:er|ungs)|gesellschafter)?wechsel(?:nd(?:e[rnms]?)?)?|gewechselt|siehe|ohne angaben?|not (?:\p{L}+ly )?(?:available|applicable|disclosed|specified|provided|known|found)|no (?:data|information|details)|unknown|none|entf(?:\u00e4|ae)llt|n\/a)(?=$|[^\p{L}\p{N}])/iu;
+  const KUERZEL = /^(?:[kK]\.\s?[aA]\.?|[nN]\.\s?[abenvABENV]\.?|[oOsS]\.\s?[aoAO]\.|ka|KA|na|NA|nv|NV|tb[ad]|TB[AD]|nil|NIL|null|NULL)$/;   // "k. A.", "n. v.", "o. A." - aber "Na" ist ein Nachname
+  // Gross geschrieben, aber kein Namenswort: am Satzanfang bzw. immer. Nur fuer die Frage "steckt in diesem Text ein Name?"
+  const ANFANG = /^(?:i[mn]|am|ab|seit|au[fs]|beim?|d(?:as|er|ie|en|em|azu)|eine?[mnrs]?|es|f(?:\u00fc|ue)r|gem(?:\u00e4|ae)(?:\u00df|ss)|anhand|laut|mit|nach|nur|ohne|(?:\u00fc|ue)ber|unter|vo[mnr]|(?:weiter|ander|(?:\u00fc|ue)brig|alleinig|einzig|letzt)e[nrs]?|rest(?:liche[nrs]?)?|zu[mr]?|zurzeit|derzeit|aktuell|bisher|bislang|leider|momentan|noch|rund|ca|circa|etwa|mehr|mehrere|insgesamt|mindestens|bestellt|berufen|ernannt|gew(?:\u00e4|ae)hlt|aktiv|t(?:\u00e4|ae)tig|g(?:\u00fc|ue)ltig|gegr(?:\u00fc|ue)ndet|gr(?:\u00fc|ue)nder(?:in)?|gel(?:\u00f6|oe)scht|aufgel(?:\u00f6|oe)st|beendet|abberufen|ausgeschieden|abgerufen|aktualisiert|zuletzt|offen|unklar|\p{L}{5,}lich|\p{L}{4,}weise|\p{L}{4,}wiegend|(?:in)?direkt|effektiv|faktisch|formal|einst|ehem|evtl|ggf|wohl|auch|fr(?:\u00fc|ue)her|ehemals|vormals|jetzt|nat(?:\u00fc|ue)rliche[nrs]?|juristische[nrs]?|private[nrs]?|the|not?|for|from|now|(?:current|public|former|previous|presumab|probab|possib|alleged|ultimate|indirect|primari|main|effective|sole|joint|reported|apparent)ly)\.?$/iu;
+  const SACH = /^(?:angaben?|daten|details?|information(?:en)?|namen?|personen|impressum|web(?:site|seite)|homepage|internet|recherchen?|quellen?|auskunft|zeit(?:punkt)?|anlage|companies|maps|northdata|creditreform|linkedin|opencorporates|bundesanzeiger|investoren|beneficial|ownership|unbekannt\p{L}*|unknown|(?:un)?available|applicable|disclosed|specified|provided|known|found|angegeben|[\p{L}-]*(?:urteil|gesetz|verf(?:\u00fc|ue)gbar|(?:\u00f6|oe)ffentlich|mitglied|struktur|verh(?:\u00e4|ae)ltnis|unternehmen|genossenschaft|verein|generation|mitarbeiter|abschluss|bericht|unterlage|auszug|pr(?:\u00fc|ue)fung|besitz|gef(?:\u00fc|ue)hrt|(?:\u00e4|ae)nder(?:ung|t)|gr(?:\u00fc|ue)ndung|notiert)[\p{L}-]*)\.?$/iu;
+  const KLEIN = /^(?:von|vom|van|de|del|della|den|der|di|da|dos|du|la|le|ten|ter|zu|zur|zum|bin|ibn|el|al)$/;   // gehoeren zum Nachnamen: "von", "van der"
+  const VOR = /^(?:v[oa]n|vom|vor|de[lnr]?|della|d[aiou]|dal|das|dos|l[ae]|los|ten?|ter|zu[mr]?|[ai]m|[ai]n|auf|aus|ab|op|bint?|ibn|ben|abu|[ae]l|st\.?)$/i;   // vorn im Nachnamen auch gross: "De Luca", "El Masri", "Im Hof"
+  const TRAEGER = /^(?:(?:\p{L}*(?:gesellschafter|gesch(?:\u00e4|ae)ftsf(?:\u00fc|ue)hrer|inhaber|eigent(?:\u00fc|ue)mer|eigner|(?:ment|dit|tion)(?:\u00e4|ae)r)(?:in)?|(?:Konzern|Ober|Mutter|Tochter)(?:gesellschaft|mutter|firma)?|Teil|Treuh(?:\u00e4|ae)nder(?:in)?|Shareholder|Owner)\s(?:(?:der|des|von|vom|die)\s){0,2}|(?!(?:von|vom|van|del|della|den|der|dos|ten|ter|zur|zum|bin|ibn)\s)\p{Ll}{3,}\s)+(?=\p{Lu})/u;   // "Alleingesellschafterin Alpha GmbH", "Tochter der Alpha AG", "vormals Alpha GmbH"
+  const ORTE = /(^|[^\p{L}])(?:British Virgin|Hong ?Kong|New (?:York|Jersey)|United (?:Arab|States|Kingdom)|Vereinigten? (?:Arabischen?|Staaten|K(?:\u00f6|oe)nigreich)|Saudi[ -]Arabi\p{L}+|San Marino|Bad(?= \p{Lu}))(?!\p{L})/gu;   // zwei grosse Woerter, aber kein Name
+  // --- 2. Helfer ---
+  const worte = function(n){ return n.split(' '); }, GROSS = /(?:^|['\u2019-])[\p{Lu}\p{Lt}\p{Lo}]/u;
+  const fremd = function(n){ return /\p{L}/u.test(n) && !/\p{Script=Latin}/u.test(n); };                   // nur nicht-lateinische Schrift
+  const nachname = function(n){ const w = worte(n); while (w.length > 1 && VOR.test(w[0])) w.shift(); return w.length === 1 && !FIRMA.test(n); };
+  const vorname = function(n){ const w = worte(n); while (w.length > 1 && KLEIN.test(w[w.length - 1])) w.pop(); return w.length < 4 && !FIRMA.test(n) && !/\d/.test(n) && !w.some(function(x){ return KLEIN.test(x); }); };
+  const familie = function(n){ const w = worte(n); let i = w.length - 1; while (i > 1 && VOR.test(w[i - 1])) i--; return w.slice(i).join(' '); };   // "Grete von Boese" -> "von Boese"
+  const istName = function(n){                                                                               // streng: Firma oder mindestens zwei grosse Namenswoerter
+    const w = worte(n).filter(function(x){ return !KLEIN.test(x) && !/^\p{Ll}$/u.test(x); });
+    return FIRMA.test(n) || (w.length > 1 && w.length < 6 && !/\d/.test(n) && w.every(function(x){ return GROSS.test(x) && !ROLLE.test(x); }));
+  };
+  const putzen = function(t){
+    let n = t.replace(/\s+/g, ' ').trim().replace(/^\d{1,2}[.)]\s/, '');                                     // Aufzaehlung "1. ..."
+    for (let i = 0, m; i < 3 && (m = /^([\p{L}\p{M}\d .&-]{2,60}):\s?(.*)$/u.exec(n)); i++) n = m[2] || m[1];   // "Bestellt: Geschaeftsfuehrer: ..." - aber "Hans Muster: 60 %" ist ein Name
+    n = n.replace(/\b(?:Dipl\.[ -]\w+\.?|Dr\.?\s*-\s*Ing\.?|Dr\.?\s*h\.\s?c\.?(?:\s*mult\.?)?|Dr\.?\s*med\.?|(?:Herrn|Herr|Frau|Hr|Fr|Mrs|Mr|Ms|Dr|Prof)\b\.?)\s+/gi, '');   // K29-14
+    while (/^[\s*:.,"'\u2013\u2014\u2022\u201e\u201c\u201d-]/.test(n)) n = n.slice(1);
+    while (/[\s*:,"'\u2013\u2014\u2022\u201e\u201c\u201d-]$/.test(n)) n = n.slice(0, -1);
+    return n;
+  };
+  const zaehlt = function(x, i, w){                                                                          // Namenswort?
+    return GROSS.test(x) && !ROLLE.test(x) && !SACH.test(x) && !((i === 0 || /\p{Ll}{2}\.$/u.test(w[i - 1])) && (LEER.test(x) || ANFANG.test(x)));
+  };
+  // Steckt in einem Text, der so nicht abgleichbar ist, ein Name? Zwei Namenswoerter nacheinander (am Anfang auch mit "von", "de la") oder eine Firma:
+  // "Hans Wechsel", "Hans Muster nicht mehr im Amt" ja - "Keine Angabe", "Im Impressum nicht angegeben", "Rund 500 Aktionaere" nein
+  const verdacht = function(n){
+    const w = worte(n.replace(ORTE, '$1-')); let lauf = 0, vorn = false, nurRolle = true;                    // vorn: davor hoechstens Rollen
+    return (FIRMA.test(n) && w.every(function(x){ return GROSS.test(x); })) || w.some(function(x, i){
+      if (zaehlt(x, i, w)) { if (!lauf) vorn = nurRolle; lauf++; } else if (!(lauf && vorn && KLEIN.test(x))) lauf = 0;
+      nurRolle = nurRolle && ROLLE.test(x); return lauf > 1;
     });
+  };
+  // Namen, die in einem laengeren Text stecken: "Geschaeftsfuehrer Hans Muster", "Vermutlich Hans Muster", "Hans Muster laut Impressum", "Hans Muster ueber Alpha GmbH"
+  const darin = function(n){
+    const raus = [], stuecke = FIRMA.test(n) ? n.split(/\s(?:\u00fcber|ueber|durch|via|mittels|through|by|als|ist|vertreten)\s/i) : [n];
+    stuecke.forEach(function(t){
+      const w = worte(t); let k = [];
+      if (FIRMA.test(t)) { raus.push(t.replace(TRAEGER, '')); return; }
+      w.concat(';').forEach(function(x, i){
+        if (zaehlt(x, i, w) || (k.length && (KLEIN.test(x) || /^\p{L}$/u.test(x)))) { k.push(x); return; }
+        while (k.length && KLEIN.test(k[k.length - 1])) k.pop();
+        if (!/^(?:states|staaten|islands?|inseln?|emirate?n?|kingdom|republi[ck])$/i.test(x)) { raus.push(k.join(' ')); const v = k.lastIndexOf('von'); if (v > 0 && k.length - v > 2) raus.push(k.slice(v + 1).join(' ')); }   // "British Virgin Islands" ist ein Ort; "Firma von Hans Muster"
+        k = [];
+      });
+    });
+    return raus.filter(istName);
+  };
+  // 'name' = abgleichbar, 'kurz' = nur als Teil eines Namens brauchbar, 'offen' = koennte ein Name sein, '' = sicher keiner
+  const art = function(n, zeit){
+    const w = worte(n);
+    if (!/\p{L}/u.test(n) || KUERZEL.test(n) || w.every(function(x){ return ROLLE.test(x); })) return '';
+    if (LEER.test(n) || n.length > 80 || w.length > 7) return verdacht(n) ? 'offen' : '';
+    if (/\d/.test(n) && !FIRMA.test(n)) return ((zaehlt(w[0], 0, w) || verdacht(n)) && !/^\d[\d.]*\s\p{L}+$|^\d{4,5}\s|^HR[AB]|(?:str\.?|stra(?:\u00df|ss)e|weg|platz|allee)\s?\d/iu.test(n)) ? 'offen' : '';   // Anschrift, Registernummer, "2 Personen": kein Name
+    if (zeit && !istName(n) && !/\s(?:&|und|and)\s/i.test(n)) return verdacht(n) ? 'name' : w.length < 5 && w.some(function(x, i){ return zaehlt(x, i, w) && !/(?:\p{L}{6}(?:ung|heit|keit|schaft|tion|zeit)(?:en)?|^firma|^l(?:\u00f6|oe)schung|^insolvenz|^abruf)$/iu.test(x); }) ? 'offen' : '';   // Datumssatz (AH20), "Umfirmierung am ..."; "Geschaeftsfuehrer Hans Muster seit 2015" und "Muster & Partner seit 2015" bleiben
+    return n.length >= (fremd(n) ? 2 : 4) ? 'name' : 'kurz';
+  };
+  // Text zwischen zwei Kommas an "&", "und", "sowie" trennen - aber nicht mitten im Firmennamen
+  const stueck = function(t, zeit){
+    const dazu = [], lies = function(r){                                                                     // "Hans Muster: Geschaeftsfuehrer": links vom Doppelpunkt steht der Name
+      const m = /^([^:]{2,60}):\s?\S/.exec(r), l = m ? putzen(m[1]) : ''; if (l && verdacht(l)) dazu.push(l); return putzen(r);
+    };
+    const roh = (FIRMA.test(t) ? t : t.replace(/(^|\s)(Eheleute|Ehepaar|Geschwister|(?:Ge)?Br(?:\u00fc|ue)der|Schwestern|Familie)\s(\S+)(?=\s(?:und|and|sowie|&)\s(?!Familie)\S+\s\S)/iu,
+      function(g, v, wer, n){ if (/^f/i.test(wer)) auch.push(wer + ' ' + n); return v + n; }))                 // "Eheleute Hans und Erika Muster"
+      .replace(/^\s?(?:&|und|and|sowie)\s/i, '').split(/\s(&|und|and|sowie|\u0438|\u0456|\u03ba\u03b1\u03b9)\s/i), teile = [lies(roh[0])];
+    for (let i = 1; i < roh.length; i += 2) {
+      const r = lies(roh[i + 1]), l = teile[teile.length - 1];
+      if (!l || !ZUSATZ.test(r)) { teile.push(r); continue; }
+      if (/ /.test(l) && !FIRMA.test(l)) dazu.push(l);                                                       // "Hans Muster & Soehne": auch die Person
+      teile[teile.length - 1] = l + ' ' + roh[i] + ' ' + r;
+    }
+    const firma = teile.length === 2 && roh.length === 3 && art(teile[0]) !== '' && FIRMA.test(teile[1]) && !FIRMA.test(teile[0]);   // "Alpha & Beta GmbH": eine Firma - oder zwei Namen? Dann beides
+    const alle = !firma ? teile : (roh[1] === '&' && !/ /.test(teile[0])) ? [putzen(t)] : [putzen(t)].concat(teile), p = [];
+    alle.concat(dazu).forEach(function(n){ const a = art(n, zeit); if (a === 'offen') offen.push(n); else if (a) p.push(n); });
+    if (roh[1] === '&' && !firma && p.length > 1 && !/ /.test(p[0])) auch.push(putzen(t));                   // "Alpha & Beta" kann auch der Name einer Firma sein
+    return { p: p, firma: firma || dazu.length > 0 };
+  };
+  // --- 3. Zusaetze durch Marken ersetzen: \u0001 Anteil, \u0002 Geburtsdatum, \u0003 Zeitangabe, \u0004 "und" nach einer Marke, \uE000 ff. Klammer Nr. 0 ff. ---
+  const TAG = /(?:\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\.?\s\p{L}{3,9}\.?\s\d{4})(?!\d)/u.source, JAHR = '(?:' + TAG + '|(?:(?:Jan|Feb|M(?:\u00e4|ae)rz|Mar|Apr|Mai|May|Jun|Jul|Aug|Sep|Okt|Oct|Nov|Dez|Dec)\\p{L}{0,6}\\.?\\s|(?:Anfang|Mitte|Ende)\\s|\\d{1,2}\\s?[.\\/]\\s?)?(?:19|20)\\d\\d(?!\\d))';
+  let s = text.replace(/[\u0001-\u0008\uE000-\uF8FF]/g, ' ').replace(/[^\S\n]+/g, ' ').replace(/\bc\/o\b|\s(?:\u2192|\u21d2|[=-]>)\s/gi, ';')
+    .replace(/\. (?=\p{Lu})/gu, function(g, i, q){ const w = /\p{L}*$/u.exec(q.slice(Math.max(0, i - 12), i))[0]; return w.length > 3 && !/^(?:dipl|prof|univ|friedr|wilh|heinr|ludw|alfr|bernh|gerh|herm|matth)$/i.test(w) ? ';' : g; })   // Satzende trennt, Abkuerzung nicht
+    .replace(/\b([AKI])\/S\b/g, '$1\u2215S').replace(/(\p{L}{3})&(?=\p{Lu}\p{Ll})/gu, '$1 & ')
+    .replace(new RegExp('(?:\\*|\\bgeb(?:oren)?\\b\\.?|\\bborn\\b|\\bJg\\b\\.?|\\bJahrgang\\b)\\s?(?:am\\s|on\\s|:\\s?)?' + JAHR + '(?:\\sin\\s[^,;&()\\n]{1,40}?(?=\\s(?:und|and|sowie)\\s|[,;&()\\n]|$))?', 'giu'), '\u0002')
+    .replace(new RegExp('(,\\s?)' + TAG + '(?=\\s?(?:[,;)\\n]|$))', 'gu'), '$1\u0002')                        // Registerform ohne Stern: "..., 01.01.1970"
+    .replace(new RegExp('(^|[^\\p{L}])(?:seit|ab|bis|vom|von|per|zum|am|since|from|until|stand)\\s?:?\\s?(?:dem\\s|ca\\.\\s)?' + JAHR, 'giu'), '$1\u0003')
+    .replace(/(^|[^\p{L}\d])(?:(?:je|jeweils|zu|mit|ca\.|rund|etwa|(?:\u00fc|ue)ber|mindestens|h(?:\u00e4|ae)lt)\s){0,3}[<>~\u2264\u2265]?\s?(?:(?:\u20ac|EUR|USD|CHF|\$|\u00a3)\s?\d{1,9}(?:[.,'\u2019]\d{3}){0,4}(?:,\d\d)?|\d{1,9}(?:[.,'\u2019 ]\d{3}){0,4}(?:[.,]\d{1,4})?\s?(?:%|Prozent|percent|\u20ac|EUR|Euro|TEUR|CHF|USD|\$|\u00a3)(?:-?ige[rnms]?)?|\d{1,3}\s?[:\/]\s?\d{1,3}(?!\/)|zur\sH(?:\u00e4|ae)lfte|h(?:\u00e4|ae)lftig)(?![\p{L}\d])/giu, '$1\u0001');   // "60 %", "je 12,5 %", "12.500,00 EUR", "1/3"
+  for (let i = 0; i < 3; i++) s = s.replace(/[([{\uff08]([^()[\]{}\uff08\uff09]{0,300})[)\]}\uff09]/g, function(g, k){   // von innen nach aussen
+    klammern.push(k); const nr = klammern.length > 6000 ? '\u0001' : String.fromCharCode(0xDFFF + klammern.length);
+    return (/\u0002/.test(k) ? '\u0002' : /\u0001/.test(k) ? '\u0001' : ' ') + nr;
+  });
+  s = s.replace(/[()[\]{}\uff08\uff09]/g, ',').replace(/([\u0001-\u0003\uE000-\uF8FF])\s?(?:und|and|sowie|&)\s/gi, '$1,\u0004')
+    .replace(/([\u0001-\u0003][\uE000-\uF8FF]*) ?(?:(?:im|in|am|an|als|der|die|das|des|dem|ist|alleinige[rn]?|einzige[rn]?)\s){0,3}(?=[^\s,;\n\/\u0001-\u0004\uE000-\uF8FF])/gi, '$1,');
+  // --- 4. Zeile fuer Zeile: Eintraege bilden (Ende = Anteil, Datum oder Klammer) und Namen daraus lesen ---
+  const ohneMarken = function(f){ return f.replace(/[\u0001-\u0004\uE000-\uF8FF]/g, ' ').replace(/\u2215/g, '/'); };
+  s.split(/[;,\n\/]/).forEach(function(t){ if (t.length < 200 && /\s[\u2013\u2014-]\s/.test(t) && FIRMA.test(t)) auch.push(putzen(ohneMarken(t))); });   // "Mueller - Handels GmbH"
+  s.split(/[;\uff1b\u061b\uff0c\u3001\u060c\n\/|]|\s[\u2013\u2014-]\s/).forEach(function(zeile){                // auch "Hans Muster - Geschaeftsfuehrer"
+    let e = [], ortFolgt = false, vorname1 = '', register = false;
+    const einzeln = function(x){ return !!x && x.p.every(function(n){ return !/ /.test(n); }); }, ein = function(x){ return einzeln(x) && x.p.length === 1; };   // nur einzelne Woerter, genau ein Wort
+    const paar = function(x){ const l = x && x.p.length > 1 && !x.firma ? x.p[x.p.length - 1] : ''; return / /.test(l) && !FIRMA.test(l) && x.p.slice(0, -1).every(function(n){ return !/ /.test(n); }) ? familie(l) : ''; };
+    const schluss = function(dat, marken){
+      const neu = [], lang = function(n){ return n.length >= (fremd(n) ? 2 : 4); };
+      if (ortFolgt && ein(e[0]) && (e.length === 1 || (dat && e.length > 2))) auch.push(e.shift().p[0]);     // "..., *01.01.1970, Musterstadt"
+      else if (ortFolgt && e[0] && e[0].p.length > 1 && !/ /.test(e[0].p[0])) auch.push(e[0].p.shift());      // "..., *01.01.1970, Musterstadt und Muster, Grete, ..."
+      if (vorname1 && e[0] && e[0].und && / /.test(e[0].p[0]) && !FIRMA.test(e[0].p[0])) neu.push(vorname1 + ' ' + familie(e[0].p[e[0].p.length - 1]));   // "Marco (50 %) und Grete Boese (50 %)"
+      vorname1 = (!dat && e.length === 1 && ein(e[0])) ? e[0].p[0] : '';
+      ortFolgt = dat && e.length > 0 && e.length < 3;
+      if (!dat && e.length > 4 && e.every(ein)) offen.push(e.map(function(x){ return x.p[0]; }).join(', ')); // viele einzelne Woerter: nicht eindeutig lesbar
+      if (dat && e[0] && e[0].p.length === 1) { const w = worte(e[0].p[0]); let i = w.length - 1; while (i > 0 && !ROLLE.test(w[i - 1])) i--; if (i && nachname(w.slice(i).join(' '))) e[0].p[0] = w.slice(i).join(' '); }   // "Geschaeftsfuehrer Boese, Marco, Ulm, *..."
+      const person = e.filter(function(x){ return !x.p.some(function(n){ return FIRMA.test(n); }); }), klar = register || (!volleNamen && person.length < 4 && person.every(einzeln)), lauf = [];   // Registerform - neben "Hans Muster" koennen einzelne Woerter eigene Namen sein
+      for (let i = e.length - 1; i >= 0; i--) lauf[i] = einzeln(e[i]) ? (lauf[i + 1] || 0) + 1 : 0;          // so viele einzelne Woerter folgen ab hier aufeinander
+      for (let i = 0; i < e.length; i++) {
+        const a = e[i], b = e[i + 1], c = e[i + 2], f = paar(a) || (ein(a) && paar(b));
+        if (f) {                                                                                             // "Marco und Grete Boese": gemeinsamer Nachname
+          a.p.forEach(function(n){ if (/ /.test(n)) neu.push(n); else { neu.push(n + ' ' + f); auch.push(n); } });
+          continue;
+        }
+        const kurz = ein(a) && einzeln(b), sicher = dat || (kurz && klar);
+        const zwei = dat && i === 0 && e.length > 2 && a.p.length === 1 && ein(b) && !nachname(a.p[0]) && istName(a.p[0]) && !FIRMA.test(a.p[0]);   // "Garcia Lopez, Juan, Madrid, *..." oder "Hans Muster, Kaufmann, Ulm, *...": beide Lesarten
+        if (zwei) { neu.push(a.p[0]); auch.push(b.p[0]); }
+        if (a.p.length === 1 && (zwei || nachname(a.p[0])) && b && !b.firma && b.p.every(function(v){ return vorname(v) || (dat && istName(v)); }) && (GROSS.test(b.p[0]) || !GROSS.test(a.p[0])) && (sicher || kurz || (i === 0 && (!c || (ein(c) && e.length === 3))))) {
+          const ziel = (sicher || !kurz || lauf[i] % 2 === 0) ? neu : auch;                                     // "Marco Iannone, Zenone, Keinert, Nichterlein": drei eigene Namen
+          b.p.forEach(function(v){ ziel.push(v + ' ' + a.p[0]); });                                          // Handelsregister: Nachname, Vorname[, Ort][, *Datum]
+          if (!dat || / /.test(b.p[0])) (sicher ? auch : neu).push.apply(sicher ? auch : neu, a.p.concat(b.p));   // nicht eindeutig ("Gazprom, Iwan Petrow, *..."): beide Lesarten
+          i++;
+          if (dat) { while (++i < e.length) e[i].p.forEach(function(n){ if (istName(n) && !/^Bad\s|\s(?:am|an|im|in|ob)\s/.test(n)) neu.push(n); }); }   // Ort, Beruf fallen weg - ein weiterer voller Name zaehlt
+          else if (c && e.length === i + 2) {
+            if (b.p.length === 2 && c.p.length === 1 && vorname(c.p[0])) neu.push(c.p[0] + ' ' + b.p[1]);    // "Boese, Marco und Muster, Grete"
+            if (kurz && sicher && ein(c)) { auch.push(c.p[0]); i++; }                                        // Ort
+          }
+          continue;
+        }
+        neu.push.apply(neu, a.p);
+      }
+      if (neu.length === 1 && !lang(neu[0]) && /^\p{Lu}(?:\p{Ll}|\p{Lu}{2})/u.test(neu[0])) offen.push(neu[0]);             // "Kim (50 %)": zu kurz fuer den Abgleich
+      neu.slice().forEach(function(n){ darin(n).forEach(function(t){ if (neu.indexOf(t) < 0) neu.push(t); }); });   // zusaetzlich der Name allein
+      const aussen = neu.filter(lang), letzter = aussen[aussen.length - 1] || '', innen = [];
+      marken.forEach(function(m){                                                                            // Klammer: Anteil, Datum, Rolle faellt weg - ein Name darin zaehlt mit
+        const k = {};
+        sankNameTeile(ohneMarken(klammern[m.charCodeAt(0) - 0xE000].replace(/[\u0001-\u0003\uE000-\uF8FF]/g, ';')), k).forEach(function(n){
+          if (n === n.replace(TRAEGER, '') && (istName(n) || (letzter && !ROLLE.test(n) && fremd(n) !== fremd(letzter)))) innen.push(n);
+        });
+        offen.push.apply(offen, k.offen.filter(function(n){ return !fremd(n) && verdacht(n); }));            // "Alpha GmbH (Hans Muster nicht mehr im Amt)"
+      });
+      // Die EU-Liste wird nur in lateinischer Schrift gespeichert (Worker, normName): Name ohne lateinische Form wird abgefragt, gilt aber nicht als sicher geprueft
+      aussen.forEach(function(n, i){ if (fremd(n) && !(i === aussen.length - 1 && innen.some(function(k){ return !fremd(k); }))) offen.push(n); });
+      innen.forEach(function(n){ if (fremd(n) && (!letzter || fremd(letzter))) offen.push(n); });
+      namen.push.apply(namen, aussen.concat(innen));
+      e = []; register = false;
+    };
+    let davor = '';
+    const volleNamen = zeile.split(',').some(function(f){                                                    // steht irgendwo "Hans Muster"? "Hans Peter" nach "Mueller," sind zwei Vornamen
+      const n = f.length < 200 ? putzen(ohneMarken(f)) : '', voll = istName(n) && !FIRMA.test(n) && !nachname(n) && !(davor && nachname(davor)); davor = n.split(/\s(?:und|and|sowie|&)\s/i).pop(); return voll;
+    });
+    zeile.split(',').forEach(function(f, nr, felder){
+      const marken = f.match(/[\uE000-\uF8FF]/g) || []; let roh = ohneMarken(f);
+      if (roh.length > 200) { if (verdacht(roh.replace(/\s+/g, ' ').trim())) offen.push(roh.trim().slice(0, 80)); }
+      else {
+        const u = /^(.*\S)\s(und|and|sowie|&)\s(\S.*)$/i.exec(roh), danach = felder.length - nr - 1, folge = danach && felder[nr + 1].length < 200 ? putzen(ohneMarken(felder[nr + 1]).split(/\s(?:und|and|sowie|&)\s/i)[0]) : '';
+        if (u && folge && vorname(folge) && nachname(putzen(u[3])) && !ZUSATZ.test(putzen(u[3])) && (e.length > 1 || / /.test(u[1].trim()) || (e.length && (danach > 1 || / /.test(putzen(u[3])) || !einzeln(e[0]))))) {   // "Boese, Marco, Berlin und Muster, Grete, Ulm": zwei Registereintraege
+          const x = stueck(u[1], false); if (x.p.length) e.push(x); if (u[2] === '&') auch.push(putzen(roh)); register = true; schluss(false, []); register = true; roh = u[3];
+        }
+        const x = stueck(roh, /\u0003/.test(f)), v = e[e.length - 1], n = putzen(roh); x.und = /\u0004/.test(f);
+        if (x.p.length) e.push(x); else if (ein(v) && nachname(v.p[0]) && LEER.test(n) && verdacht(v.p[0] + ' ' + n)) offen.push(v.p[0] + ', ' + n);   // "Boese, Marco nicht mehr im Amt"
+      }
+      if (/[\u0001-\u0003\uE000-\uF8FF]/.test(f)) schluss(/\u0002/.test(f), marken);
+    });
+    schluss(false, []);
+  });
+  return namen;
 }
-function sanktionenNamen(d, opt) {   // v12.69 (K06-07): opt.ohneOriginal = ohne Originalschrift (nur API-Renderpfad)
-  const namen = [];
+// Fix K15 (K17-02, K18-02) ENDE
+function sanktionenNamen(d, opt) {   // v12.69 (K06-07): opt.ohneOriginal = ohne Originalschrift (nur API-Renderpfad) / Fix K15: opt.info = Umfang des Abgleichs (sankLuecke)
+  const namen = [], offen = [];   // Fix K15: offen = Personentexte ohne sicher pruefbaren Namen
   if (d.firmenname) namen.push({ name: String(d.firmenname).trim(), rolle: 'Unternehmen' });
   const felder = [];
   if (d.personen && Array.isArray(d.personen.felder)) felder.push.apply(felder, d.personen.felder);
@@ -20997,11 +21174,14 @@ function sanktionenNamen(d, opt) {   // v12.69 (K06-07): opt.ohneOriginal = ohne
     felder.forEach(function(f){
       const label = String(f.key || f.label || f.feld || f.name || '');
       if (/weitere firmen|beteiligung/i.test(label) || !r.muster.test(label)) return;
-      sankNameTeile(String(f.value || f.wert || f.text || '')).forEach(function(n){ namen.push({ name: n, rolle: r.rolle }); });
+      // Fix K15 (K17-02, K18-02): Geschaeftsfuehrer sind Personen. Als Berechtigte und Gesellschafter kommen auch Firmen mit nur einem Wort vor - dort beide Lesarten (auch) abgleichen
+      const extra = {}, teile = sankNameTeile(String(f.value || f.wert || f.text || ''), extra);
+      teile.concat(r === SANK_ROLLEN[0] ? [] : extra.auch).forEach(function(n){ namen.push({ name: n, rolle: r.rolle }); });
+      if (!/wechsel|anzahl|regelung|befugnis/i.test(label)) extra.offen.forEach(function(w){ offen.push({ feld: label, wert: w }); });   // Option B: reine Platzhalter ("N/A", "keine Angabe", leer) sind keine Luecke
     });
   });
   const gesehen = {};
-  const liste = namen.filter(function(n){   // v12.69 (K06-07): erst sammeln (15er-Grenze wie bisher), Originalschrift kommt danach obendrauf
+  const alle = namen.filter(function(n){   // v12.69 (K06-07): erst sammeln (Schutzgrenze unten), Originalschrift kommt danach obendrauf
     // v12.67 (K06-04) START
     if (!sankNamePruefbar(n.name)) return false;   // leer / nur Leerzeichen / Platzhalter "Unbekanntes Unternehmen": kein pruefbarer Name
     // v12.67 (K06-04) ENDE
@@ -21009,12 +21189,14 @@ function sanktionenNamen(d, opt) {   // v12.69 (K06-07): opt.ohneOriginal = ohne
     if (gesehen[k]) return false;
     gesehen[k] = true;
     return true;
-  }).slice(0, 15);
+  });
+  const liste = alle.slice(0, 100);   // Fix K15 (K19-01): Schutzgrenze 100 statt still 15 - greift sie, sagen es Karte und Schnittstelle
+  if (opt && opt.info) Object.assign(opt.info, { gesamt: alle.length, geprueft: liste.length, offen: offen.filter(function(x, i){ return offen.findIndex(function(y){ return y.feld === x.feld && y.wert === x.wert; }) === i; }) });
   // v12.69 (K06-07) START
   // Firmenname zusaetzlich in der nicht-lateinischen Originalschrift der KI (d.firmennameOriginal) abgleichen ("lieber ein Treffer zu viel").
   // Wert nach der Regel von nameOriginalWert (leer / 'null' / 'N/A' = nichts), nicht-lateinisch nach exakt der Schriftenliste von
   // _NICHT_LATEIN / istNichtLatein. Keine neue Abhaengigkeit (Einzeltests laden sanktionenNamen isoliert): globale Funktion, wenn vorhanden,
-  // sonst identischer Ersatz. Steht direkt nach dem Aktennamen, zaehlt NICHT zur 15er-Grenze (verdraengt keinen Personennamen).
+  // sonst identischer Ersatz. Steht direkt nach dem Aktennamen, zaehlt NICHT zur Schutzgrenze (verdraengt keinen Personennamen).
   // Dublette nach derselben Normalisierung wie oben (z. B. gleich dem Aktennamen) = kein Zusatz. Lateinisch / fehlend: Liste wie v12.68.
   if (!(opt && opt.ohneOriginal)) {
     const orig = (typeof nameOriginalWert === 'function') ? nameOriginalWert(d.firmennameOriginal)
@@ -21037,6 +21219,12 @@ function sanktionenNamen(d, opt) {   // v12.69 (K06-07): opt.ohneOriginal = ohne
   }
   return liste;
   // v12.69 (K06-07) ENDE
+}
+// Fix K15 (K17-02, K18-02, K19-01), wortgleich in index.html und worker.js: Was deckt der EU-Abgleich NICHT ab?
+// null = nichts offen (reine Platzhalter wie "N/A" zaehlen nicht), sonst { rest: Namen ueber der Schutzgrenze, felder: [{ feld, wert }] nicht sicher pruefbare Personentexte }
+function sankLuecke(d) {
+  const info = {}; sanktionenNamen(d, { ohneOriginal: true, info: info });
+  return (info.gesamt > info.geprueft || info.offen.length) ? { rest: info.gesamt - info.geprueft, felder: info.offen } : null;
 }
 
 // v12.65 (K06-01) START
@@ -21175,7 +21363,18 @@ async function sanktionenAbgleichen(d, frisch) {   // v12.76 (K22-01)
     }));
   });
   // v12.69 (K06-07) ENDE
-  const vollstaendig = d._sankGeprueft && d._sanktionen && d._sanktionen.stand
+  // Fix K15 (K18-01) START
+  // Es zaehlt nicht die ANZAHL, sondern jeder NAME: Wurde ein Geschaeftsfuehrer durch eine andere Person ersetzt, blieb die Anzahl gleich - der neue Name
+  // wurde nie abgeglichen. Jetzt muss jeder heutige Name im gespeicherten Abgleich stehen, und kein gespeicherter Treffer darf zu jemandem gehoeren,
+  // der nicht mehr im Bericht steht. Unveraenderte Akten: weiterhin kein neuer Abgleich.
+  const gespeichert = (d._sanktionen && typeof d._sanktionen === 'object') ? d._sanktionen : {}, geprueftNamen = Object.create(null), heuteNamen = Object.create(null);
+  (Array.isArray(gespeichert.namen) ? gespeichert.namen : []).forEach(function(n){ if (n) geprueftNamen[sankSchluessel(n.name)] = true; });
+  (apiOhneOriginal ? sanktionenNamen(d) : namen).forEach(function(n){ heuteNamen[sankSchluessel(n.name)] = true; });
+  const alteTreffer = Array.isArray(gespeichert.treffer) ? gespeichert.treffer : [];
+  const trefferVeraltet = alteTreffer.some(function(t){ const g = sankSchluessel(t && t.gesucht); return !!g && !heuteNamen[g]; });
+  const namenGeprueft = !trefferVeraltet && namen.every(function(n){ return !!geprueftNamen[sankSchluessel(n.name)]; });
+  // Fix K15 (K18-01) ENDE
+  const vollstaendig = namenGeprueft && d._sankGeprueft && d._sanktionen && d._sanktionen.stand
     && Array.isArray(d._sanktionen.namen) && (d._sanktionen.geprueft || 0) >= namen.length;
   if (vollstaendig && unternehmenGeprueft) {   // v12.68 (K06-06) / v12.69 (K06-07): alle Unternehmens-Namen (Aktenname + Originalschrift) im Abgleich
     // v12.66 (K06-03): kein neuer Abgleich, Datensatz bleibt unveraendert; war die Liste schon zum Pruefzeitpunkt veraltet,
@@ -21248,6 +21447,15 @@ async function sanktionenAbgleichen(d, frisch) {   // v12.76 (K22-01)
   // Abgeschlossene Akte: Ergebnis zeigen, aber NICHT in den abgeschlossenen Stand schreiben (Schreibschutz)
   const zu = !!d._abgeschlossen_am;
   if (zu) d._sanktionen.nichtGespeichert = true;
+  // Fix K15 (K18-01) START
+  // Frueherer Treffer entfallen: dann faellt auch sein Score-Deckel weg (neu rechnen, Bericht einmal neu zeichnen - wie bei neuen Treffern).
+  // Abgeschlossene Akten behalten ihren Stand.
+  if (!zu && !treffer.length && alteTreffer.length) {
+    const scoreAlt = d.gesamtScore;
+    scoreBerechnen(d);
+    if (CURRENT_REPORT === d && d.gesamtScore !== scoreAlt) setTimeout(function(){ try { if (CURRENT_REPORT === d) { AKTE.ansichtStart = AKTE.ansicht; showReport(d, d.firmenname, AUS_HISTORIE, true); } } catch(e) { console.error(e); } }, 0);
+  }
+  // Fix K15 (K18-01) ENDE
   if (CURRENT_REPORT === d) sanktionenAnzeigen(d._sanktionen, namen.length);
   if (zu) return;
   // Befund dauerhaft im Bericht sichern
@@ -21386,6 +21594,9 @@ function sanktionenAnzeigen(erg, anzahlNamen) {
     ? '<div class="sank-nach">Nachpr\u00fcfung beim \u00d6ffnen am ' + new Date(erg.am).toLocaleDateString('de-DE') + ' \u2013 nicht Teil des Abschlussstands dieser Akte. Zum dauerhaften Festhalten die Akte wieder \u00f6ffnen.</div>'
     : (erg.nachpruefung ? '<div class="sank-nach">Personen nachtr\u00e4glich abgeglichen am ' + new Date(erg.am).toLocaleDateString('de-DE') + '.</div>' : '');
   if (!t.length) {
+    // Fix K15 (K17-02, K18-02, K19-01): Gruen "alle ..." nur, wenn kein Name und kein Personentext offen blieb - sonst gelb. Reine Platzhalter ("N/A") bleiben gruen
+    const luecke = (CURRENT_REPORT && CURRENT_REPORT._sanktionen === erg && typeof sankLuecke === 'function') ? sankLuecke(CURRENT_REPORT) : null;   // typeof: Einzeltests laden die Karte isoliert
+    if (luecke) { ziel.innerHTML = sankLueckeKarte(luecke, erg, standTxt, nachHinweis); return; }
     ziel.innerHTML = '<div class="sank-karte sank-k-gruen">'
       + '<div class="sank-k-kopf"><span class="sank-k-ico">\u2713</span>'
       + '<span class="sank-k-t">Kein Treffer in der EU-Sanktionsliste</span></div>'
@@ -21564,6 +21775,26 @@ function sankGelbKarte(erg, anzahlNamen, standTxt, liste, pdf) {
     + '<div class="sank-treffer-liste">' + (liste || []).map(function(x){ return sankTrefferZeileEinfach(x); }).join('') + '</div>'
     + sankRechtstexte() + '</div>';
 }
+
+// Fix K15 (K17-02, K18-02, K19-01) START
+// Gelbe Karte statt Gruen: kein Treffer, aber nicht alles abgeglichen (Schutzgrenze erreicht oder Personentext nicht sicher pruefbar). Kein Score-Abzug.
+function sankLueckeKarte(luecke, erg, standTxt, nachHinweis) {
+  const chip = function(t, zusatz){ return '<span class="sank-name">' + escapeHtml(t) + ' <em>(' + escapeHtml(zusatz) + ')</em></span>'; };
+  const alle = Array.isArray(erg.namen) ? erg.namen : [], unsicher = luecke.felder.map(function(x){ return x.wert; });
+  const namen = alle.filter(function(n){ return unsicher.indexOf(n.name) < 0; }), gesamt = alle.length + luecke.rest;   // nur in anderer Schrift: abgefragt, aber nicht sicher geprueft
+  return '<div class="sank-karte sank-k-gelb">'
+    + '<div class="sank-k-kopf"><span class="sank-k-ico">!</span><span class="sank-k-t">Manuell prüfen – EU-Abgleich nicht vollständig</span></div>'
+    + '<div class="sank-k-d">' + namen.length + (gesamt > namen.length ? ' von ' + gesamt : '') + (gesamt === 1 ? ' Name' : ' Namen') + ' geprüft, darunter kein Treffer in der EU-Sanktionsliste' + (standTxt ? ' (Listenstand ' + standTxt + ')' : '') + '.'
+    + (luecke.rest > 0 ? (luecke.rest === 1 ? ' Ein weiterer Name wurde' : ' Weitere ' + luecke.rest + ' Namen wurden') + ' nicht abgeglichen – manuelle Prüfung erforderlich.' : '')
+    + (luecke.felder.length ? ' Achtung: nicht alle Personenfelder konnten automatisch abgeglichen werden – manuelle Prüfung erforderlich.' : '') + '</div>'
+    + (luecke.felder.length ? '<div class="sank-namen"><span class="sank-namen-t">Bitte prüfen:</span> ' + luecke.felder.map(function(x){
+        const z = Array.from(x.wert), kurz = z.length > 70 ? z.slice(0, 70).join('') + '…' : x.wert;
+        return chip(x.feld, '„' + kurz + '“' + (istNichtLatein(x.wert) ? ', nur in anderer Schrift' : ''));
+      }).join('') + '</div>' : '')
+    + (namen.length ? '<div class="sank-namen"><span class="sank-namen-t">Geprüft:</span> ' + namen.map(function(n){ return chip(n.name, n.rolle); }).join('') + '</div>' : '')
+    + nachHinweis + sankRechtstexte() + '</div>';
+}
+// Fix K15 ENDE
 
 function sankRechtstexte() {
   return '<div class="sank-recht">'
