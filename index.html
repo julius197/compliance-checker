@@ -500,7 +500,7 @@
         linear-gradient(180deg, #F4F8F6 0%, #F7F9F8 40%, #F5F8F6 100%); }
     #bootGate.hidden { display:none; }
     #bootGate .boot-inner { display:flex; flex-direction:column; align-items:center; gap:14px; }
-    #bootGate .boot-text { font-size:13px; color:var(--gray,#6B7C74); font-weight:600; letter-spacing:.02em; }
+    #bootGate .boot-text { font-size:13px; color:var(--gray,#6B7C74); font-weight:600; letter-spacing:.02em; }   /* Fix K17 (K22-09) START */ #bootGate.boot-gestoert .boot-inner > .boot-text { display:none; } .boot-hinweis { display:flex; flex-direction:column; align-items:center; gap:16px; max-width:330px; padding:0 20px; text-align:center; animation:premiumIn .42s cubic-bezier(.16,1,.3,1); } .boot-hinweis .boot-text { font-size:14px !important; line-height:1.5; letter-spacing:0 !important; color:var(--ink2,#3B4A43) !important; } .boot-hinweis .btn-retry { margin-top:0; } .boot-hinweis .btn-retry:disabled { opacity:.55; cursor:default; transform:none; } .boot-hinweis .boot-link { background:none; border:none; font-family:inherit; font-size:12.5px; color:var(--gray,#6B7C74); text-decoration:underline; cursor:pointer; padding:8px 12px; }   /* Fix K17 (K22-09) ENDE */
     /* ===== Onboarding-Overlay (Firma/Einzel-Wahl) ===== */
     .ob-gate { position:fixed; inset:0; z-index:9998; display:flex; align-items:center; justify-content:center; padding:24px; overflow:auto;
       background:
@@ -1682,7 +1682,7 @@
     .auth-foot a { color:var(--gray); text-decoration:underline; cursor:pointer; }
     .auth-foot a:hover { color:var(--ink2); }
     .auth-msg { font-size:13px; padding:10px 14px; border-radius:var(--radius-sm); margin-bottom:16px; display:none; }
-    .auth-msg.show { display:block; }
+    .auth-msg.show { display:block; }   /* Fix K17 (K22-14) START */ .auth-msg .btn-retry { margin-top:10px; background:#fff; }   /* Fix K17 (K22-14) ENDE */
     .auth-msg.error { background:var(--bad-bg); color:var(--bad-text); }
     .auth-msg.success { background:var(--green-tint); color:var(--green-dd); }
     .logout-btn { font-size:12px; font-weight:600; color:var(--gray); background:none; border:1px solid var(--border); border-radius:20px; padding:6px 14px; cursor:pointer; transition:all .15s; }
@@ -7235,13 +7235,13 @@
 // ===== SUPABASE LOGIN =====
 const SUPABASE_URL = 'https://mvkqoiikhqulagdkssxp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_Nc9gUgEIuYQyRzEAl0HZrA_sRiHQwG-';
-if (!window.supabase) {
-  document.addEventListener('DOMContentLoaded', () => {
-    const m = document.getElementById('authMsg');
-    if (m) { m.textContent = 'Verbindung wird geladen, bitte Seite neu laden falls dies bleibt.'; m.className = 'auth-msg show error'; }
-  });
-}
-const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+// Fix K17 (K22-14) START - Anmelde-Bibliothek fehlt, ist kaputt oder unvollstaendig: sb bleibt null, statt das ganze Skript abzubrechen.
+// Den Hinweis mit dem Knopf "Seite neu laden" zeigt zeigeAuthBibliothekFehler() (Dateiende), beim Start ueber bootOhneAnmeldedienst().
+const sb = (function () {
+  try { const c = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY); return (c && c.auth) ? c : null; }
+  catch (e) { console.warn('Anmelde-Bibliothek nicht bereit:', e && e.message); return null; }
+})();
+// Fix K17 (K22-14) ENDE
 
 let authMode = 'login'; // 'login' oder 'register'
 
@@ -8339,7 +8339,7 @@ async function pwSpeichern() {
   function zeig(text, art) {
     if (!msg) return;
     msg.textContent = text;
-    msg.className = 'auth-msg ' + (art === 'ok' ? 'ok' : 'error');
+    msg.className = 'auth-msg show ' + (art === 'ok' ? 'success' : 'error');   // Fix K17 (H-100) START - ohne "show" blendet das CSS die Meldung aus // Fix K17 (H-100) ENDE
     msg.style.display = '';
     msg.style.animation = 'none'; void msg.offsetWidth;
     msg.style.animation = 'authMsgIn .4s cubic-bezier(.2,.7,.2,1) both';
@@ -8353,7 +8353,7 @@ async function pwSpeichern() {
 
   if (p1.length < 8) { zeig('Das Passwort muss mindestens 8 Zeichen haben.', 'error'); wackel(a); return; }
   if (p1 !== p2) { zeig('Die beiden Passw\u00f6rter stimmen nicht \u00fcberein.', 'error'); wackel(b); return; }
-
+  if (!istAuthBereit()) { zeigeAuthBibliothekFehler('pwNeuMsg'); return; }   // Fix K17 (K22-14) START // Fix K17 (K22-14) ENDE
   if (btn) { btn.disabled = true; btn.textContent = 'Wird gespeichert\u2026'; }
   try {
     const { error } = await sb.auth.updateUser({ password: p1 });
@@ -8371,10 +8371,10 @@ async function pwSpeichern() {
         + '</div>';
     }
   } catch (e) {
-    let t = (e && e.message) || 'Speichern fehlgeschlagen.';
-    if (/expired|invalid/i.test(t)) t = 'Der Link ist abgelaufen. Bitte fordere einen neuen an.';
-    if (/same.*password|should be different/i.test(t)) t = 'Bitte w\u00e4hle ein anderes Passwort als bisher.';
-    zeig(t, 'error');
+    const roh = String((e && e.message) || ''); let t = authFehlerDeutsch(e);   // Fix K17 (H-100) START
+    if (/expired|invalid|session missing/i.test(roh)) t = 'Der Link ist abgelaufen. Bitte fordere einen neuen an.';
+    if (/same.*password|should be different/i.test(roh)) t = 'Bitte w\u00e4hle ein anderes Passwort als bisher.';
+    zeig(t, 'error');   // Fix K17 (H-100) ENDE
     if (btn) { btn.disabled = false; btn.textContent = 'Passwort speichern'; }
   }
 }
@@ -8394,11 +8394,11 @@ async function passwortVergessen() {
   const feld = document.getElementById('authEmail');
   const mail = ((feld && feld.value) || '').trim();
   const msg = document.getElementById('authMsg');
-
+  if (!istAuthBereit()) { zeigeAuthBibliothekFehler(); return; }   // Fix K17 (K22-14) START // Fix K17 (K22-14) ENDE
   function zeige(text, art) {
     if (!msg) return;
     msg.textContent = text;
-    msg.className = 'auth-msg ' + (art === 'ok' ? 'ok' : 'error');
+    msg.className = 'auth-msg show ' + (art === 'ok' ? 'success' : 'error');   // Fix K17 (H-100) START - ohne "show" blendet das CSS die Meldung aus // Fix K17 (H-100) ENDE
     msg.style.display = '';
     msg.style.animation = 'none'; void msg.offsetWidth;
     msg.style.animation = 'authMsgIn .4s cubic-bezier(.2,.7,.2,1) both';
@@ -8444,7 +8444,7 @@ async function passwortVergessen() {
     if (error) throw error;
     zeigePasswortGesendet(mail);
   } catch (e) {
-    zeige('Konnte nicht gesendet werden: ' + ((e && e.message) || 'Bitte erneut versuchen.'), 'error');
+    zeige(authFehlerDeutsch(e), 'error');   // Fix K17 (H-100) START // Fix K17 (H-100) ENDE
   }
   if (link) { link.textContent = 'Passwort vergessen?'; link.style.pointerEvents = ''; }
 }
@@ -8505,7 +8505,7 @@ function showAuthMsg(text, type) {
 async function doAuth() {
   const email = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPassword').value;
-  const btn = document.getElementById('authBtn');
+  const btn = document.getElementById('authBtn'); if (!istAuthBereit()) { zeigeAuthBibliothekFehler(); return; }   // Fix K17 (K22-14) START // Fix K17 (K22-14) ENDE
   if (!email || !password) { showAuthMsg('Bitte E-Mail und Passwort eingeben.', 'error'); return; }
   // v12.62 (K30-15) START
   // Registrierung: mindestens 8 Zeichen (wie Aendern/Zuruecksetzen). Anmeldung bleibt bei 6, damit bestehende kuerzere Passwoerter weiter funktionieren.
@@ -8546,15 +8546,15 @@ async function doAuth() {
     } else {
       const { data, error } = await sb.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      // Erfolg -> Gate verschwindet automatisch durch onAuthStateChange
+      sitzungAnnehmen(data && data.session);   // Fix K17 (K22-03) START - eine richtige Anmeldung oeffnet das Werkzeug auch ohne Ereignis; war das Ereignis schneller, passiert hier nichts // Fix K17 (K22-03) ENDE
     }
-  } catch (e) {
-    let msg = e.message || 'Fehler. Bitte erneut versuchen.';
-    if (msg.includes('Invalid login')) msg = 'E-Mail oder Passwort falsch.';
-    if (msg.includes('Email not confirmed')) msg = 'Bitte bestätige zuerst deine E-Mail (Link in deinem Postfach).';
-    if (msg.includes('already registered')) msg = 'Diese E-Mail ist bereits registriert. Bitte anmelden.';
-    showAuthMsg(msg, 'error');
+  } catch (e) {   // Fix K17 (H-100) START - alle Meldungen des Anmeldedienstes auf Deutsch, nie Rohtext
+    showAuthMsg(authFehlerDeutsch(e), 'error');
+    // Fix K17 (H-100) ENDE
+    // Fix K17 (K22-03) START - Knopf nach JEDEM Ausgang frei, auch nach Erfolg (sonst haengt die naechste Anmeldung in diesem Tab)
+  } finally {
     btn.disabled = false;
+    // Fix K17 (K22-03) ENDE
   }
 }
 
@@ -9367,12 +9367,12 @@ function sichereAuswahl(v, erlaubt, ersatz) {
 // v12.76 (K22-02) ENDE
 function hexToRgba(hex, a){ hex=(hex||'#22C55E').replace('#',''); if(hex.length===3) hex=hex.split('').map(function(c){return c+c;}).join(''); var n=parseInt(hex,16); return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')'; }
 
-function showBoot() { appAus(); const b = document.getElementById('bootGate'); if (b) b.classList.remove('hidden'); }
-function hideBoot() { const b = document.getElementById('bootGate'); if (b) b.classList.add('hidden'); }
+function showBoot() { ANMELDUNG_LAUF++; bootHinweisWeg(); appAus(); const b = document.getElementById('bootGate'); if (b) b.classList.remove('hidden'); }   // Fix K17 (K22-09) START - jeder Seitenwechsel beendet offene Nachversuche // Fix K17 (K22-09) ENDE
+function hideBoot() { ANMELDUNG_LAUF++; const b = document.getElementById('bootGate'); if (b) b.classList.add('hidden'); }   // Fix K17 (K22-09) START // Fix K17 (K22-09) ENDE
 
 // Blendet ALLE Overlays aus -> verhindert das kurze Aufblitzen falscher Seiten
 function alleGatesAus() {
-  const a = document.getElementById('authGate'); if (a) a.classList.add('hidden');
+  const a = document.getElementById('authGate'); if (a) a.classList.add('hidden'); const lg = document.getElementById('landingGate'); if (lg) lg.style.display = 'none';   // Fix K17 (K22-03) START - die Startseite fehlte hier // Fix K17 (K22-03) ENDE
   const o = document.getElementById('onboardingGate'); if (o) o.style.display = 'none';
   const p = document.getElementById('planGate'); if (p) p.style.display = 'none';
   const z = document.getElementById('zahlungGate'); if (z) z.style.display = 'none';
@@ -9413,7 +9413,7 @@ function mitAusBlende(cb) {
 }
 // Aktuell sichtbares Overlay (Gate/Splash) finden
 function sichtbaresOverlay() {
-  const ids = ['bootGate', 'authGate', 'onboardingGate', 'planGate', 'zahlungGate'];
+  const ids = ['bootGate', 'authGate', 'onboardingGate', 'planGate', 'zahlungGate', 'landingGate'];   // Fix K17 (K22-03) START - Reihenfolge = Ebene, die Startseite liegt ganz unten // Fix K17 (K22-03) ENDE
   for (let i = 0; i < ids.length; i++) {
     const el = document.getElementById(ids[i]);
     if (el && getComputedStyle(el).display !== 'none' && !el.classList.contains('hidden')) return el;
@@ -9427,7 +9427,7 @@ function sektionZu(el, after) {
   setTimeout(function () { el.classList.remove('sektion-out'); el.style.display = 'none'; if (after) after(); }, 220);
 }
 
-let SESSION_GEROUTET = false;
+let SESSION_GEROUTET = false; let ANMELDUNG_LAUF = 0, KONTINGENT_LAUF = 0, KONTINGENT_NACHFRAGE_MS = 500;   // Fix K17 (K22-18) START - Zaehler: nur der juengste Lauf darf Seiten oeffnen; Pause vor der einen Nachfrage // Fix K17 (K22-18) ENDE
 
 let EINLADUNG_ERLEDIGT = false;
 
@@ -9494,7 +9494,7 @@ async function einladungPruefen() {
 
 function showApp(session) {
   if (PW_ANSICHT_OFFEN) return;   // Passwort wird gerade neu gesetzt
-  SESSION_GEROUTET = true;
+  if (CURRENT_USER_ID && session && session.user && session.user.id && session.user.id !== CURRENT_USER_ID) { showBoot(); location.reload(); return; } SESSION_GEROUTET = true;   // Fix K17 (K22-03) START - anderes Konto als vorher in diesem Tab: frisch laden, sonst laege die offene Akte des Vorgaengers da // Fix K17 (K22-03) ENDE
   setTimeout(function(){ try { neuigkeitenPruefen(); } catch(e) {} }, 2400);
   setTimeout(function(){ try { googleWaechter(); } catch(e) {} }, 3200);   // nur fuer Automati-Labs-Konten
   showBoot(); // Splash zeigen, App erst freigeben wenn Firmen-Status geklärt ist (kein Aufblitzen)
@@ -9504,9 +9504,9 @@ function showApp(session) {
 
 // App sichtbar machen (erst wenn klar ist: Nutzer hat eine Firma)
 function enterApp() {
-  const aktiv = sichtbaresOverlay();   // Gate/Splash, das gerade zu sehen ist
+  const aktiv = sichtbaresOverlay(), lauf = KONTINGENT_LAUF;   // Gate/Splash, das gerade zu sehen ist   // Fix K17 (K22-03) START // Fix K17 (K22-03) ENDE
   // Alle Overlays UNTER dem obersten sofort verstecken -> nichts blitzt beim Crossfade auf
-  ['authGate','onboardingGate','planGate','zahlungGate'].forEach(function(id){
+  ['authGate','onboardingGate','planGate','zahlungGate','landingGate'].forEach(function(id){   // Fix K17 (K22-03) START // Fix K17 (K22-03) ENDE
     const g = document.getElementById(id);
     if (g && g !== aktiv) { if (id === 'authGate') g.classList.add('hidden'); else g.style.display = 'none'; }
   });
@@ -9550,7 +9550,7 @@ function enterApp() {
   fadeInView(document.getElementById('mainView'));
   if (aktiv) {
     aktiv.classList.add('screen-out');               // Gate sanft rausfaden -> App erscheint
-    setTimeout(function () { aktiv.classList.remove('screen-out'); hideBoot(); alleGatesAus(); }, 210);
+    setTimeout(function () { aktiv.classList.remove('screen-out'); if (lauf === KONTINGENT_LAUF) { hideBoot(); alleGatesAus(); } }, 210);   // Fix K17 (K22-03) START - in diesen 210 ms ab- oder neu angemeldet: der Schirm gehoert dann schon dem neuen Lauf // Fix K17 (K22-03) ENDE
   } else {
     hideBoot(); alleGatesAus();
   }
@@ -12507,7 +12507,7 @@ function showGate() {
   alleGatesAus();
   appUnterseitenReset();
   document.getElementById('authGate').classList.remove('hidden');
-  setTimeout(appAus, 240);   // App erst nach dem Reinfaden des Gates ausblenden -> Crossfade
+  setTimeout(function(){ const g = document.getElementById('authGate'); if (g && !g.classList.contains('hidden')) appAus(); }, 240);   // App erst nach dem Reinfaden des Gates ausblenden -> Crossfade   // Fix K17 (K22-03) START - kam die Anmeldung in diesen 240 ms, blieb der Schirm leer // Fix K17 (K22-03) ENDE
   document.getElementById('logoutBtn').style.display = 'none';
   const hb = document.getElementById('historyBtn'); if (hb) hb.style.display = 'none';
   ['infoBewertungBtn','infoQuellenBtn'].forEach(function(id){ const b = document.getElementById(id); if (b) b.style.display = 'none'; });
@@ -12527,14 +12527,14 @@ function istTrialFirma(f) {
 }
 
 async function ladeKontingent() {
-  if (!sb) return;
+  if (!sb) return; const lauf = ++KONTINGENT_LAUF;   // Fix K17 (K22-18) START - eine leere Antwort heisst nur bei gueltiger Anmeldung und nach einer Nachfrage "keine Firma"
   // Einladung zuerst: gilt auch dann, wenn bereits ein eigenes Konto besteht
   if (EINLADUNG_TOKEN && !EINLADUNG_ERLEDIGT) {
     try { await einladungPruefen(); } catch(e) {}
   }
   try {
-    const { data, error } = await sb.rpc('kontingent_status');
-    if (error) throw error;
+    const { data, error, ohneSitzung } = await kontingentAbfragen(); if (lauf !== KONTINGENT_LAUF) return;   // inzwischen abgemeldet oder neu geladen
+    if (ohneSitzung) { anmeldungNachfassen(true); return; } if (error) throw error;   // Fix K17 (K22-18) ENDE
     const row = (data && data.length) ? data[0] : null;
     if (!row) {                 // Nutzer gehört zu keiner Firma
       CURRENT_FIRMA = null;
@@ -12644,7 +12644,7 @@ function kontingentVerfuegbar() {
   if (f.verbraucht >= f.monatslimit) { zeigePlaene(istTrialFirma(f) ? 'trial' : 'voll'); return false; }
   return true;
 }
-async function kontingentFrischLesen() { if (!sb) return 'unbekannt'; let uhr = null; try { const frist = new Promise(function(r){ uhr = setTimeout(function(){ r({ zeitueberschreitung: true }); }, 5000); }); const antwort = await Promise.race([sb.rpc('kontingent_status'), frist]); if (!antwort || antwort.zeitueberschreitung || antwort.error || !Array.isArray(antwort.data)) return 'unbekannt'; const row = antwort.data.length ? antwort.data[0] : null; if (!row) { CURRENT_FIRMA = null; return 'keine_firma'; } if (typeof row !== 'object') return 'unbekannt'; CURRENT_FIRMA = row; try { updateKontingentAnzeige(); } catch (e) {} if (!row.aktiv || row.monatslimit <= 0) return 'inaktiv'; if (row.verbraucht >= row.monatslimit) return 'voll'; return 'frei'; } catch (e) { return 'unbekannt'; } finally { if (uhr) clearTimeout(uhr); } }   /* nach einer Kontingent-Ablehnung (402): Stand frisch lesen, nur die lesende RPC wie ladeKontingent, hoechstens 5 s, wirft nie; voll | inaktiv | keine_firma | frei | unbekannt; setzt CURRENT_FIRMA und die Pille, nie enterApp/ladeKontingent */   // 10.12. Fix K10-01
+async function kontingentFrischLesen() { if (!sb) return 'unbekannt'; let uhr = null; try { const frist = new Promise(function(r){ uhr = setTimeout(function(){ r({ zeitueberschreitung: true }); }, 5000); }); /* Fix K17 (K22-18) START - keine_firma nur bei gueltiger Anmeldung und zweimal leerer Liste */ const antwort = await Promise.race([kontingentAbfragen(), frist]); if (!antwort || antwort.zeitueberschreitung || antwort.ohneSitzung || antwort.error || !Array.isArray(antwort.data)) return 'unbekannt'; /* Fix K17 (K22-18) ENDE */ const row = antwort.data.length ? antwort.data[0] : null; if (!row) { CURRENT_FIRMA = null; return 'keine_firma'; } if (typeof row !== 'object') return 'unbekannt'; CURRENT_FIRMA = row; try { updateKontingentAnzeige(); } catch (e) {} if (!row.aktiv || row.monatslimit <= 0) return 'inaktiv'; if (row.verbraucht >= row.monatslimit) return 'voll'; return 'frei'; } catch (e) { return 'unbekannt'; } finally { if (uhr) clearTimeout(uhr); } }   /* nach einer Kontingent-Ablehnung (402): Stand frisch lesen, nur die lesende RPC wie ladeKontingent, hoechstens 5 s, wirft nie; voll | inaktiv | keine_firma | frei | unbekannt; setzt CURRENT_FIRMA und die Pille, nie enterApp/ladeKontingent */   // 10.12. Fix K10-01
 // ===== PAKET-SEITE (Paywall) =====
 const PLAENE = [
   { id:'bronze', name:'Bronze', limit:100, preis:'299,99', empfohlen:false,
@@ -13037,7 +13037,7 @@ async function obEinzelAnlegen() {
 async function obFertig() { hideOnboarding(); await ladeKontingent(); }
 
 // Beim Laden prüfen ob eingeloggt
-if (sb) {
+if (istAuthBereit()) {   // Fix K17 (K22-14) START // Fix K17 (K22-14) ENDE
   let initialDone = false;
   // 1) Anmeldestatus EINMAL sauber bestimmen und genau einmal routen
   (async () => {
@@ -13053,12 +13053,12 @@ if (sb) {
       }
       return;
     }
-    try {
-      const { data } = await sb.auth.getSession();
-      if (API_PDF_TOKEN) { apiPdfRender(); } else if (UPLOAD_TOKEN) { showUploadGate(); } else if (data && data.session) showApp(data.session); else if (EINLADUNG_TOKEN) { showGate(); einladungHinweis(); } else showLanding();
-    } catch (e) {
-      if (API_PDF_TOKEN) { apiPdfRender(); } else if (UPLOAD_TOKEN) { showUploadGate(); } else showLanding();
-    }
+    // Fix K17 (K22-09) START - "gestoert" ist nicht "abgemeldet": getSession samt error und Ausnahme auswerten (anmeldungLesen wirft nie)
+    const lauf = ANMELDUNG_LAUF, stand = await anmeldungLesen(!API_PDF_TOKEN && !UPLOAD_TOKEN);
+    if (API_PDF_TOKEN) { apiPdfRender(); } else if (UPLOAD_TOKEN) { showUploadGate(); }
+    else if (SESSION_GEROUTET || (lauf !== ANMELDUNG_LAUF && !stand.session)) { /* Ereignis oder Klick war schneller */ }
+    else if (stand.session) showApp(stand.session); else if (stand.gestoert) anmeldungNachfassen(false); else abgemeldetAnzeigen();
+    // Fix K17 (K22-09) ENDE
     initialDone = true;
   })();
   // 2) Danach nur noch ECHTE Änderungen (Login/Logout) beachten.
@@ -13066,18 +13066,18 @@ if (sb) {
   sb.auth.onAuthStateChange((event, session) => {
     // Passwort-Wiederherstellung immer behandeln, auch beim ersten Ereignis
     if (event === 'PASSWORD_RECOVERY') { zeigeNeuesPasswort(); return; }
-    if (!initialDone) return;                 // Start übernimmt getSession oben
-    // Supabase feuert SIGNED_IN auch bei Tab-Rückkehr erneut -> NICHT neu routen, wenn schon drin
-    if (event === 'SIGNED_IN' && session) { if (!SESSION_GEROUTET) showApp(session); }
+    if (!initialDone && !document.getElementById('bootHinweis')) return;   // Start übernimmt getSession oben   // Fix K17 (K22-09) START - steht der Hinweis schon da, zaehlt jedes Ereignis
+    // Supabase feuert SIGNED_IN auch bei Tab-Rückkehr erneut -> NICHT neu routen, wenn schon drin (sitzungAnnehmen prueft das)
+    if (session && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')) sitzungAnnehmen(session);   // Fix K17 (K22-09) ENDE
     else if (event === 'SIGNED_OUT') {
-      SESSION_GEROUTET = false;
+      SESSION_GEROUTET = false; KONTINGENT_LAUF++;   // Fix K17 (K22-18) START - eine spaete Antwort darf danach keine Seite mehr oeffnen // Fix K17 (K22-18) ENDE
       if (ABMELDEN_LAEUFT) return;        // Seite wird gleich neu geladen - nichts einblenden
       showLanding();
     }
-    // TOKEN_REFRESHED / USER_UPDATED / INITIAL_SESSION: NICHT neu routen
+    // USER_UPDATED: NICHT neu routen   // Fix K17 (K22-09) START - TOKEN_REFRESHED und INITIAL_SESSION bleiben bei offenem Werkzeug geraeuschlos // Fix K17 (K22-09) ENDE
   });
 } else {
-  showGate();
+  setTimeout(bootOhneAnmeldedienst, 0);   // Fix K17 (K22-14) START - erst nach dem Laden des ganzen Skripts, WORKER steht weiter unten // Fix K17 (K22-14) ENDE
 }
 // ===== ENDE LOGIN =====
 
@@ -14043,8 +14043,8 @@ async function workerFetch(action, payload, opt) {
   });
 }
 
-async function workerCall(action, payload, versuch) {
-  const v = versuch || 0;
+async function workerCall(action, payload, versuch, signal) {   // Fix K17 (K22-19) START - signal (optional): bricht der Aufrufer ab, endet der Aufruf sofort und ohne Wiederholung
+  const v = versuch || 0; if (signal && signal.aborted) throw new Error('timeout: Die Anfrage hat zu lange gedauert.');   // Fix K17 (K22-19) ENDE
   // Teure, lange Aktionen hoechstens EINMAL wiederholen (jede Wiederholung = komplett neue Pruefung)
   const teuer = (action === 'pruefen' || action === 'neu_bewerten' || action === 'firmen_vorsuche');
   const MAX = (action === 'konto_loeschen' || action === 'kyc_link_upload' || action === 'support_aktion') ? 0 : (teuer ? 1 : 3);   // 13.12. Fix K12-01   // Fix K14-01 (15.12.2026)
@@ -14054,7 +14054,7 @@ async function workerCall(action, payload, versuch) {
   // v12.41: neu_bewerten 6 -> 15 Min., repair_json 90 s -> 5 Min. (sendet jetzt ebenfalls Lebenszeichen)
   const LANG = { pruefen: WORKER_LIMIT_ANALYSE, neu_bewerten: 900000, repair_json: 300000, firmen_vorsuche: 180000, bilder_nachladen: 300000, sanktionen_laden: 300000 };
   const limit = LANG[action] || WORKER_LIMIT;
-  let grund = '';                                     // 'gesamt' = Zeitgrenze, 'still' = keine Lebenszeichen
+  let grund = ''; if (ctrl && signal) signal.addEventListener('abort', function(){ grund = 'gesamt'; ctrl.abort(); }, { once: true });   // 'gesamt' = Zeitgrenze, 'still' = keine Lebenszeichen   // Fix K17 (K22-19) START // Fix K17 (K22-19) ENDE
   const timer = ctrl ? setTimeout(function(){ grund = 'gesamt'; ctrl.abort(); }, limit) : null;
   let still = null;
   const wecker = function(){
@@ -14071,7 +14071,7 @@ async function workerCall(action, payload, versuch) {
     if (!res.ok && (res.status === 429 || res.status >= 500) && v < MAX) {
       aufraeumen();
       await new Promise(function(r){ setTimeout(r, 1200 * Math.pow(2, v)); });
-      return workerCall(action, payload, v + 1);
+      return workerCall(action, payload, v + 1, signal);   // Fix K17 (K22-19) START // Fix K17 (K22-19) ENDE
     }
 
     // Antwort VOLLSTAENDIG lesen - Zeitgrenze und Waechter gelten bis zum letzten Byte
@@ -14102,7 +14102,7 @@ async function workerCall(action, payload, versuch) {
     const netz = grund === 'still' || /failed to fetch|networkerror|load failed|network|aborted|abgebrochen/i.test(msg) || (e && e.name === 'AbortError');
     if (netz && v < MAX) {
       await new Promise(function(r){ setTimeout(r, 1200 * Math.pow(2, v)); });   // 1,2s / 2,4s / 4,8s
-      return workerCall(action, payload, v + 1);
+      return workerCall(action, payload, v + 1, signal);   // Fix K17 (K22-19) START // Fix K17 (K22-19) ENDE
     }
     if (netz) throw new Error('network: Die Verbindung zum Analyse-Dienst wurde unterbrochen.');
     throw e;
@@ -14515,12 +14515,12 @@ async function kontoPwSpeichern() {
   const p1 = (a && a.value) || '', p2 = (b && b.value) || '';
   function zeige(text, art) {
     if (!msg) return;
-    msg.textContent = text; msg.className = 'auth-msg ' + (art === 'ok' ? 'ok' : 'error'); msg.style.display = '';
+    msg.textContent = text; msg.className = 'auth-msg show ' + (art === 'ok' ? 'success' : 'error'); msg.style.display = '';   // Fix K17 (H-100) START - ohne "show" blendet das CSS die Meldung aus // Fix K17 (H-100) ENDE
     msg.style.animation = 'none'; void msg.offsetWidth; msg.style.animation = 'authMsgIn .4s cubic-bezier(.2,.7,.2,1) both';
   }
   function wackel(f) { if (!f) return; f.focus(); f.classList.remove('feld-wackel'); void f.offsetWidth; f.classList.add('feld-wackel'); setTimeout(function(){ f.classList.remove('feld-wackel'); }, 600); }
   if (p1.length < 8) { zeige('Mindestens 8 Zeichen.', 'error'); wackel(a); return; }
-  if (p1 !== p2) { zeige('Die Passw\u00f6rter stimmen nicht \u00fcberein.', 'error'); wackel(b); return; }
+  if (p1 !== p2) { zeige('Die Passw\u00f6rter stimmen nicht \u00fcberein.', 'error'); wackel(b); return; } if (!istAuthBereit()) { zeigeAuthBibliothekFehler('kontoPwMsg'); return; }   // Fix K17 (K22-14) START // Fix K17 (K22-14) ENDE
   if (btn) { btn.disabled = true; btn.textContent = 'Wird gespeichert\u2026'; }
   try {
     const { error } = await sb.auth.updateUser({ password: p1 });
@@ -14528,9 +14528,9 @@ async function kontoPwSpeichern() {
     zeige('Passwort ge\u00e4ndert.', 'ok');
     if (a) a.value = ''; if (b) b.value = '';
   } catch (e) {
-    let t = (e && e.message) || 'Fehler.';
-    if (/same|different/i.test(t)) t = 'Bitte ein anderes Passwort als bisher w\u00e4hlen.';
-    zeige(t, 'error');
+    let t = authFehlerDeutsch(e);   // Fix K17 (H-100) START
+    if (/same|different/i.test(String((e && e.message) || ''))) t = 'Bitte ein anderes Passwort als bisher w\u00e4hlen.';
+    zeige(t, 'error');   // Fix K17 (H-100) ENDE
   }
   if (btn) { btn.disabled = false; btn.textContent = 'Passwort speichern'; }
 }
@@ -15246,7 +15246,7 @@ async function runAnalysis(name, ust, land, sitz, auswahl) {
     // Mit Sitz: Ort in die Suche UND nur einen Treffer an diesem Ort nehmen -
     // lieber keine Google-Daten als eine gleichnamige Firma an einem anderen Ort.
     const placesQuery = [searchName, ortTeil, (land && land !== 'Andere') ? land : ''].filter(Boolean).join(', ');
-    const placesRes = await workerCall('places_search', { query: placesQuery });
+    const placesRes = await googleVorabruf(placesQuery);   // Fix K17 (K22-19) START - eigene Frist, wirft nie: ohne Google startet die KI-Pruefung trotzdem // Fix K17 (K22-19) ENDE
     const placesListe = (placesRes && Array.isArray(placesRes.places)) ? placesRes.places : [];
     if (placesRes && placesRes.googleFehler) googleFehlerAnalyse = placesRes.googleFehler;
     const place = ortTeil
@@ -15939,7 +15939,7 @@ window.addEventListener('error', function(ev) {
 // Kleine Korrekturen ohne neue Funktionen: NEU_VERSION unveraendert lassen.
 // ============================================================
 const NEU_VERSION = 'v12.51';           // Stand der Neuigkeiten - nur erhoehen, wenn es wirklich Neues gibt
-const APP_VERSION = 'v12.76m'; /* v12.76m (Fix K15, 19.12.2026) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
+const APP_VERSION = 'v12.76o'; /* v12.76o (Fix K17, 22.12.2026) */        // aktuelle Version (Anzeige im Bericht und oben im Kopf)
 // v12.49 (Fix B, N18): Versionsanzeige im Kopf aus APP_VERSION fuellen (der Kopf steht vor diesem Skript im Dokument)
 try { document.querySelectorAll('.app-version').forEach(function(el){ el.textContent = APP_VERSION; }); } catch (e) {}
 const UPDATE_KURZ = 'Neu: Die Akten-Historie l\u00e4dt schneller, die API meldet St\u00f6rungen sauber und Fehler werden stabiler abgefangen.';
@@ -19320,7 +19320,7 @@ async function saveAnalysisToHistory(d, rawName) {
     let firmaId = CURRENT_FIRMA ? CURRENT_FIRMA.firma_id : null;
     if (!firmaId) {
       try {
-        const { data: ks } = await sb.rpc('kontingent_status');
+        const { data: ks } = await kontingentAbfragen();   // Fix K17 (K22-18) START - leere Antwort einmal nachfragen, sonst laege die Akte ohne Firma und damit unsichtbar in der Datenbank // Fix K17 (K22-18) ENDE
         if (ks && ks.length && ks[0] && ks[0].firma_id) { firmaId = ks[0].firma_id; CURRENT_FIRMA = ks[0]; }
       } catch (e) { /* still leise weiter - lieber speichern als verlieren */ }
     }
@@ -22036,6 +22036,199 @@ async function _akteDrucken(folderId) {
   buildAkteWatermark(folder.name);
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
+
+// ====================================================================================================================
+// FIX K17 "NIE AUSFALLEN" (22.12.2026): Helfer fuer die markierten Stellen oben.
+// Sie stehen am Dateiende, damit die Zeilennummern darueber gleich bleiben (Befundlisten und Pruefskripte verweisen darauf).
+// ====================================================================================================================
+
+// Fix K17 (K22-14) START - Anmelde-Bibliothek (supabase-js) fehlt oder ist kaputt
+function istAuthBereit() { return !!(sb && sb.auth); }
+
+// Hinweis mit Knopf in eine Meldungszeile setzen (ohne Angabe: Anmeldemaske)
+function zeigeAuthBibliothekFehler(id) {
+  const m = document.getElementById(id || 'authMsg');
+  if (!m) return;
+  m.textContent = 'Der Anmeldedienst konnte nicht geladen werden. Bitte prüfen Sie Ihre Verbindung oder laden Sie die Seite neu.';
+  m.className = 'auth-msg show error'; m.style.display = '';
+  const zeile = document.createElement('div'), knopf = document.createElement('button');
+  knopf.type = 'button'; knopf.className = 'btn-retry'; knopf.textContent = 'Seite neu laden';
+  knopf.onclick = function(){ location.reload(); };
+  zeile.appendChild(knopf); m.appendChild(zeile);
+}
+
+// Start ohne Anmeldedienst. Seiten, die keine Anmeldung brauchen (Abgabe von Ausweisen, PDF der Schnittstelle), laufen trotzdem.
+function bootOhneAnmeldedienst() {
+  if (API_PDF_TOKEN) { apiPdfRender(); return; }
+  if (UPLOAD_TOKEN) { showUploadGate(); return; }
+  showGate();
+  zeigeAuthBibliothekFehler();
+}
+// Fix K17 (K22-14) ENDE
+
+// Fix K17 (K22-03) START - eine Anmeldung annehmen, ohne laufende Arbeit zu stoeren
+// Wartet dieser Tab noch auf eine Anmeldung? Das gilt nur fuer Startseite, Anmeldemaske und den Stoerungs-Hinweis. Einrichtung, Paket- und
+// Zahlungsseite und das normale Laden gehoeren zur laufenden Sitzung: supabase-js meldet SIGNED_IN bei JEDER Rueckkehr in den Tab, ein
+// Neustart wuerde dort getippte Eingaben verwerfen und den Kontostand doppelt laden.
+function anmeldungOffen() {
+  if (!SESSION_GEROUTET) return true;
+  const o = sichtbaresOverlay();
+  return !!o && (o.id === 'landingGate' || o.id === 'authGate' || (o.id === 'bootGate' && !!document.getElementById('bootHinweis')));
+}
+function sitzungAnnehmen(session) {
+  if (!session || !session.user || API_PDF_TOKEN || UPLOAD_TOKEN || PW_WIEDERHERSTELLUNG) return;   // eigene Seiten, nie ins Werkzeug umleiten
+  if (anmeldungOffen()) showApp(session);
+}
+// Fix K17 (K22-03) ENDE
+
+// Fix K17 (K22-09) START - Anmeldestand lesen und bei einer Stoerung sanft nachfassen
+// Wirft nie: { session } = angemeldet | { gestoert: true } = Dienst gestoert, Stand unbekannt | {} = wirklich abgemeldet.
+// mitHinweis: antwortet der Dienst 8 Sekunden lang nicht, erscheint der Hinweis statt nur "Einen Moment…".
+async function anmeldungLesen(mitHinweis) {
+  const lauf = ANMELDUNG_LAUF, uhr = mitHinweis ? setTimeout(function(){ if (lauf === ANMELDUNG_LAUF) bootHinweisZeigen(); }, 8000) : null;
+  try {
+    const { data, error } = await sb.auth.getSession();
+    if (data && data.session && data.session.access_token) return { session: data.session };
+    return (error && !anmeldungAbgelehnt(error)) ? { gestoert: true } : {};
+  } catch (e) {
+    return { gestoert: true };
+  } finally { if (uhr) clearTimeout(uhr); }
+}
+// Hat der Dienst die alte Sitzung ausdruecklich abgelehnt (abgelaufen, widerrufen)? Dann hilft kein neuer Versuch, es geht zur Startseite.
+function anmeldungAbgelehnt(error) {
+  return !/retryable/i.test(String(error.name || '')) && [400, 401, 403, 404, 422].indexOf(Number(error.status)) >= 0;
+}
+
+// erwartet: der Tab weiss schon von einer Anmeldung, sie ist hier nur noch nicht lesbar (K22-18) - erst ein stiller Versuch, dann der Hinweis.
+// Sonst (Stoerung beim Start) steht der Hinweis sofort. Bleibt der Dienst nach zwei Versuchen mit Hinweis gestoert, warten nur noch der Knopf und
+// die Ereignisse des Anmeldedienstes; antwortet er sauber "keine Sitzung", geht es zur Startseite. vonHand: Klick auf "Erneut versuchen".
+// Jeder Seitenwechsel erhoeht ANMELDUNG_LAUF und beendet den Lauf.
+async function anmeldungNachfassen(erwartet, vonHand) {
+  if (!vonHand) { showBoot(); if (!erwartet) bootHinweisZeigen(); }
+  const lauf = ++ANMELDUNG_LAUF, pausen = vonHand ? [0] : (erwartet ? [500, 2000, 4000] : [2000, 5000]);
+  for (let i = 0; i < pausen.length; i++) {
+    await new Promise(function(r){ setTimeout(r, pausen[i]); });
+    if (lauf !== ANMELDUNG_LAUF) return;
+    const stand = await anmeldungLesen(true);
+    if (lauf !== ANMELDUNG_LAUF) return;
+    if (stand.session) { if (SESSION_GEROUTET) { showBoot(); ladeKontingent(); } else showApp(stand.session); return; }
+    if (!stand.gestoert && (vonHand || !erwartet || i === pausen.length - 1)) { abgemeldetAnzeigen(); return; }
+    bootHinweisZeigen();
+  }
+}
+function anmeldungErneut(knopf) {
+  if (knopf) { knopf.disabled = true; setTimeout(function(){ knopf.disabled = false; }, 2000); }
+  anmeldungNachfassen(SESSION_GEROUTET, true);
+}
+
+function bootHinweisZeigen() {
+  const b = document.getElementById('bootGate'), innen = b && b.querySelector('.boot-inner');
+  if (!innen) return;
+  b.classList.remove('hidden'); b.classList.add('boot-gestoert');
+  if (document.getElementById('bootHinweis')) return;
+  const h = document.createElement('div');
+  h.id = 'bootHinweis'; h.className = 'boot-hinweis'; h.setAttribute('role', 'alert');
+  h.innerHTML = '<div class="boot-text">Verbindung zum Anmeldedienst kurz gestört – erneuter Versuch…</div>'
+    + '<button type="button" class="btn-retry" onclick="anmeldungErneut(this)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>Erneut versuchen</button>'
+    + '<button type="button" class="boot-link" onclick="abgemeldetAnzeigen()">Zur Startseite</button>';
+  innen.appendChild(h);
+}
+function bootHinweisWeg() {
+  const h = document.getElementById('bootHinweis'), b = document.getElementById('bootGate');
+  if (h) h.remove();
+  if (b) b.classList.remove('boot-gestoert');
+}
+
+// Wirklich abgemeldet (oder Klick auf "Zur Startseite"): dieselbe Seite wie beim Start ohne Sitzung
+function abgemeldetAnzeigen() {
+  SESSION_GEROUTET = false; KONTINGENT_LAUF++;
+  if (EINLADUNG_TOKEN) { showGate(); einladungHinweis(); } else showLanding();
+}
+// Fix K17 (K22-09) ENDE
+
+// Fix K17 (K22-18) START - wie sb.rpc('kontingent_status'), aber ohne bei einer leeren Antwort zu raten. Liefert { data, error } wie gewohnt.
+// "Keine Zeile" kommt nur zurueck, wenn die Anmeldung gueltig ist und auch die eine Nachfrage leer blieb. { ohneSitzung: true } = die Anmeldung
+// ist in diesem Tab nicht lesbar: dann laeuft die Abfrage ohne Anmeldung, und ihre Antwort sagt nichts ueber das Konto.
+async function kontingentAbfragen() {
+  for (let versuch = 1; ; versuch++) {
+    let data = null, error = null;
+    try { const r = await sb.rpc('kontingent_status'); data = r.data; error = r.error; } catch (e) { error = e || new Error('Abfrage fehlgeschlagen'); }
+    if (!error && Array.isArray(data) && data[0]) return { data: data };
+    const stand = await anmeldungLesen();
+    if (!stand.session) return { ohneSitzung: true };
+    if (!error && data && !Array.isArray(data)) error = new Error('Antwort nicht lesbar');
+    if (error) return { error: error };
+    if (versuch > 1) return { data: data };
+    await new Promise(function(r){ setTimeout(r, KONTINGENT_NACHFRAGE_MS); });
+  }
+}
+// Fix K17 (K22-18) ENDE
+
+// Fix K17 (K22-19) START - Google-Vorabruf der App: eigene Frist von 12 s (der Worker bricht Google selbst nach 10 s ab), wirft nie.
+// Haengt oder scheitert er, laeuft die KI-Pruefung ohne Google weiter. Die Akte merkt sich die Stoerung (_googleFehler) wie bei jedem Google-Fehler.
+async function googleVorabruf(query) {
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  let uhr = null;
+  try {
+    const frist = new Promise(function(ja, nein){ uhr = setTimeout(function(){ nein(new Error('12 s ohne Antwort')); if (ctrl) ctrl.abort(); }, 12000); });
+    const r = await Promise.race([workerCall('places_search', { query: query }, 0, ctrl ? ctrl.signal : null), frist]);
+    if (r && Array.isArray(r.places)) return r;
+  } catch (e) {
+    console.warn('Google-Vorabruf uebersprungen:', e && e.message);
+  } finally { clearTimeout(uhr); }
+  return { places: [], googleFehler: { status: 0, grund: 'google_stoerung' } };
+}
+// Fix K17 (K22-19) ENDE
+
+// Fix K17 (H-100) START - Meldungen des Anmeldedienstes auf Deutsch. Der Rohtext steht nur noch in der Browser-Konsole.
+function authFehlerDeutsch(err) {
+  const roh = String((err && (err.message || err.error_description || err.msg)) || (typeof err === 'string' ? err : ''));
+  const code = String((err && (err.code || err.error_code)) || ''), status = Number(err && err.status) || 0;
+  const s = (roh + ' ' + code).toLowerCase(), laenge = (/at least (\d+)/.exec(s) || [])[1] || '6';
+  console.warn('Anmeldedienst:', status, code, roh.slice(0, 300));
+  const texte = [   // der erste Treffer gilt ("for security purposes" traegt denselben Code wie das E-Mail-Limit und steht deshalb davor)
+    [/for security purposes/, 'Aus Sicherheitsgründen ist ein neuer Versuch erst in wenigen Sekunden möglich.'],
+    [/email rate limit exceeded|over_email_send_rate_limit/, 'Zu viele E-Mail-Anfragen in kurzer Zeit. Bitte warten Sie einige Minuten und versuchen Sie es erneut.'],
+    [/invalid login credentials|invalid_credentials/, 'E-Mail-Adresse oder Passwort stimmt nicht.'],
+    [/email not confirmed|email_not_confirmed/, 'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse über den Link in Ihrem Postfach.'],
+    [/user already registered|already been registered|user_already_exists|email_exists/, 'Für diese E-Mail-Adresse existiert bereits ein Konto. Bitte melden Sie sich an.'],
+    [/password should be at least/, 'Das Passwort ist zu kurz (mindestens ' + laenge + ' Zeichen erforderlich).'],
+    [/failed to fetch|networkerror|load failed/, 'Verbindung zum Anmeldedienst fehlgeschlagen. Bitte prüfen Sie Ihre Internetverbindung.'],
+    [/requires a valid password/, 'Bitte geben Sie ein gültiges Passwort ein.'],
+    [/should be different|same_password/, 'Bitte wählen Sie ein anderes Passwort als bisher.'],
+    [/weak_password|easy to guess/, 'Dieses Passwort ist nicht sicher genug. Bitte wählen Sie ein längeres Passwort.'],
+    [/validate email|email address .*invalid|email_address_invalid/, 'Bitte geben Sie eine gültige E-Mail-Adresse ein.'],
+    [/rate limit|rate_limit|too many requests/, 'Zu viele Versuche in kurzer Zeit. Bitte warten Sie einige Minuten und versuchen Sie es erneut.'],
+    [/session missing|session_not_found|session_expired|jwt|refresh token/, 'Ihre Anmeldung ist abgelaufen. Bitte melden Sie sich erneut an.'],
+    [/token has expired|otp_expired|link is invalid/, 'Der Link ist abgelaufen oder wurde bereits verwendet. Bitte fordern Sie einen neuen an.'],
+    [/signups not allowed|signup_disabled/, 'Neue Konten können gerade nicht angelegt werden. Bitte wenden Sie sich an den Support.'],
+    [/error sending/, 'Die E-Mail konnte gerade nicht verschickt werden. Bitte versuchen Sie es in einigen Minuten erneut.']
+  ];
+  const treffer = texte.find(function(z){ return z[0].test(s); });
+  if (treffer) return treffer[1];
+  if (status >= 500) return 'Der Anmeldedienst ist gerade gestört. Bitte versuchen Sie es in einigen Minuten erneut.';
+  return 'Das hat gerade nicht geklappt. Bitte versuchen Sie es in einem Moment erneut.';
+}
+
+// Feste englische Fassungen der neuen Texte: gerade bei gestoertem Netz kann der Server nicht uebersetzen
+(function () {
+  const en = {
+    'Der Anmeldedienst konnte nicht geladen werden. Bitte prüfen Sie Ihre Verbindung oder laden Sie die Seite neu.': 'The sign-in service could not be loaded. Please check your connection or reload the page.',
+    'Seite neu laden': 'Reload page', 'Erneut versuchen': 'Try again', 'Zur Startseite': 'Go to the home page',
+    'Verbindung zum Anmeldedienst kurz gestört – erneuter Versuch…': 'Connection to the sign-in service briefly interrupted – trying again…',
+    'Aus Sicherheitsgründen ist ein neuer Versuch erst in wenigen Sekunden möglich.': 'For security reasons, please wait a few seconds before trying again.',
+    'Zu viele E-Mail-Anfragen in kurzer Zeit. Bitte warten Sie einige Minuten und versuchen Sie es erneut.': 'Too many email requests in a short time. Please wait a few minutes and try again.',
+    'E-Mail-Adresse oder Passwort stimmt nicht.': 'Email address or password is incorrect.',
+    'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse über den Link in Ihrem Postfach.': 'Please confirm your email address first using the link in your inbox.',
+    'Für diese E-Mail-Adresse existiert bereits ein Konto. Bitte melden Sie sich an.': 'An account already exists for this email address. Please sign in.',
+    'Das Passwort ist zu kurz (mindestens 6 Zeichen erforderlich).': 'The password is too short (at least 6 characters required).',
+    'Verbindung zum Anmeldedienst fehlgeschlagen. Bitte prüfen Sie Ihre Internetverbindung.': 'Connection to the sign-in service failed. Please check your internet connection.',
+    'Der Anmeldedienst ist gerade gestört. Bitte versuchen Sie es in einigen Minuten erneut.': 'The sign-in service is currently unavailable. Please try again in a few minutes.',
+    'Das hat gerade nicht geklappt. Bitte versuchen Sie es in einem Moment erneut.': 'That did not work. Please try again in a moment.'
+  };
+  Object.keys(en).forEach(function(de){ if (_TR_CACHE[de] === undefined || _TR_CACHE[de] === de) _TR_CACHE[de] = en[de]; });
+})();
+// Fix K17 (H-100) ENDE
 </script>
 </body>
 </html>
